@@ -81,7 +81,13 @@ recipe ─► source ─► sample (seeded) ─► generate (schema-constrained)
 ## Phases (one PR each; a phase is done only when its definition of done was observed)
 
 ### [ ] P0: facts
-- `inference` Phase 1 measured: the endpoint, its tokens per second with N parallel slots.
+- [x] `inference` Phase 1 measured (2026-10-01, details in its PLAN.md): `scripts/serve.sh` there
+  serves `http://127.0.0.1:8081/v1` with 4 slots of 8k context; about 100 t/s total at 4
+  concurrent requests (about 45–50 t/s for one), so roughly 2,000 QA records an hour before
+  filtering. Two client rules come from it: send
+  `"chat_template_kwargs": {"enable_thinking": false}` (otherwise Gemma 4 spends the token
+  budget reasoning and returns empty content), and keep `--parallel` at 4. The seed alone does
+  not make runs reproducible under concurrency; the cache does.
 - The first consumer and its size, chosen: proposed, a retrieval eval for the bridge, about 300
   QA pairs over a corpus whose licence allows it (the bridge's and hrn's own docs to start).
 - 50 hand-labelled samples format agreed (the calibration set for P2).
