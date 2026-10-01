@@ -1,0 +1,122 @@
+# datagen: synthetic data for evals and fixtures, generated on this machine
+
+This file is the work queue for the `datagen` repository. Written 2026-10-01. A session starts
+by reading it, takes the first unchecked phase whose prerequisites are done, delivers it as one
+pull request, and updates this file in that same PR.
+
+## Why this repository exists
+
+Several projects need data that does not exist yet and is tedious to write by hand:
+
+| Consumer | What it needs |
+|---|---|
+| `php-python-ai-bridge` | Question/answer pairs grounded in a corpus, to measure retrieval (recall@k of `embed` + `rerank`). It has no retrieval evals today. |
+| `hrn-evals` | Agent tasks with gates, more than the three hand-written ones, including tasks over a realistic app instead of toy fixtures. |
+| an invoicing app | Invoices per country (RO e-Factura, UK MTD) with valid structure, for tests and demos. |
+| a job-search app | Job postings and candidate profiles for matching and scoring tests, without real people's data. |
+
+Hosted models cost money per run and there is no API key yet, so generation runs on the local
+model served by `inference`. That is the right fit anyway: generation is bulk work where volume
+matters more than the last bit of quality, and the filters below decide what is kept.
+
+## Boundaries
+
+- **Inside this repository:** the pipeline, recipes (what to generate and how), the filter
+  chain, and dataset manifests.
+- **Not here:** model serving (`inference`), embedding, reranking and redaction
+  (`php-python-ai-bridge`), the eval engine (`hrn eval` in `harness`), eval suites
+  (`hrn-evals`, which receives generated suites as files).
+
+## Contracts
+
+| With | Contract |
+|---|---|
+| Model | OpenAI-compatible `POST /v1/chat/completions` with `response_format` set to a JSON Schema. `llama-server` turns the schema into a grammar, so output that does not match it cannot be sampled. Any endpoint works: the local one first, a hosted one later. |
+| Bridge | `POST /v1/jobs {"task": "embed" \| "rerank" \| "redact", "input": ...}`, then poll `GET /v1/jobs/{id}`. |
+| Consumers | A dataset directory: `data.jsonl` (accepted records), `rejects.jsonl` (each rejected record with the filter and reason), `manifest.json` (recipe hash, model id and file hash, sampling parameters, seed, counts, acceptance rate per filter). |
+
+## The pipeline
+
+```
+recipe ─► source ─► sample (seeded) ─► generate (schema-constrained) ─► filters ─► dataset dir
+                                              │                             │
+                                     cache by content hash        grounded · dedup · judge · redact
+```
+
+- **Recipe:** a JSON file in the style of an `hrn eval` spec. Three kinds to start:
+  `qa` (questions and answers over documents, single- or multi-turn, with weighted categories
+  such as question type, user persona and phrasing, so the set is diverse on purpose),
+  `task` (agent tasks with a gate command, written out as an `hrn-evals` suite) and `record`
+  (structured records against a schema: an invoice, a job posting, a profile).
+- **Cache:** every model call is stored under the SHA-256 of endpoint, model file hash, messages,
+  schema, sampling parameters and seed. A rerun, or a restart after a crash, costs no model calls
+  for work already done, and the same seed reproduces the same dataset.
+- **Concurrency:** as many requests in flight as the server has slots (`--parallel`). On one GPU,
+  throughput comes from the server batching concurrent requests, not from the client.
+
+## Filters (each reject is kept with its reason)
+
+1. **Grounded** (`qa`): the answer must be supported by its source passage. Two signals: the
+   bridge's `rerank` score of answer against passage (a small cross-encoder, a weak signal on its
+   own) and the judge. Thresholds are calibrated against hand labels, never guessed.
+2. **Dedup:** bridge `embed` (384-dimensional), cosine similarity against everything already
+   accepted; near-duplicates are rejected.
+3. **Judge:** a model from a **different family** than the generator scores each record against
+   the recipe's rubric. A model grading its own output shares its blind spots. Both models do not
+   fit in 20 GB of VRAM together, so judging is a second pass over the generated file.
+4. **Redact / validate** (per recipe): fixtures that will be committed are checked with the
+   bridge's `redact` so nothing real-looking slips in; `record` recipes are validated by the
+   consumer's own validator where one exists (an invoicing app's UBL builder, for example).
+
+## Decisions (with the reason, so they are not re-litigated)
+
+| Decision | Choice | Why |
+|---|---|---|
+| Language | **Go**, standard library only, like `hrn` | The pipeline waits on the GPU almost all of the time, so a faster language buys nothing; what it needs is many requests in flight, restartability and a single static binary for the cluster. The ML-library work (embeddings, rerank, redaction) already exists in Python in the bridge and is called over HTTP, not rewritten. Rust was considered and rejected: no speed to gain, much slower iteration. |
+| Structured output | Grammar-constrained decoding (`response_format` JSON Schema) | Malformed output cannot happen, so retries are only for network and timeouts. A parse-and-retry loop wastes GPU time and biases the set towards easy records. |
+| Storage | Files: JSONL plus a manifest, versioned by directory | Every consumer reads files (`hrn eval`, test fixtures). MLflow or a database adds a service to keep running for no reader that needs it. |
+| Orchestration | None at first: one process, the cache makes it restartable | A queue (Postgres `SKIP LOCKED`, as in hrn-server) is added only when runs move to the cluster in P4. |
+| Model | The local model from `inference` (Gemma 4 26B-A4B Q4_0 as of 2026-10-01); judge from another family (planned: Qwen3.6-35B-A3B) | No hosted API key yet; Apache-2.0 weights, so the data can be used for anything, including training, later. |
+
+## Phases (one PR each; a phase is done only when its definition of done was observed)
+
+### [ ] P0: facts
+- `inference` Phase 1 measured: the endpoint, its tokens per second with N parallel slots.
+- The first consumer and its size, chosen: proposed, a retrieval eval for the bridge, about 300
+  QA pairs over a corpus whose licence allows it (the bridge's and hrn's own docs to start).
+- 50 hand-labelled samples format agreed (the calibration set for P2).
+- **Done when:** this section lists the endpoint, its measured throughput, the corpus and its
+  licence, and the target size.
+
+### [ ] P1: the skeleton
+- `datagen run <recipe.json> -o <dir>`; recipe kind `qa`, single-turn; schema-constrained
+  generation; the content-addressed cache; the manifest; `--parallel` matching the server.
+- **Done when:** a second run of the same recipe makes zero model calls and writes a
+  byte-identical `data.jsonl`, and a run killed halfway finishes on restart without regenerating
+  what was done.
+
+### [ ] P2: the filters
+- Grounded, dedup and judge, with `rejects.jsonl` and per-filter counts in the manifest.
+- Thresholds calibrated on the 50 hand-labelled samples; precision and recall of the filter chain
+  against those labels written here.
+- **Done when:** the numbers above are recorded and the chosen thresholds come from them.
+
+### [ ] P3: the consumers
+- Bridge: a retrieval eval (recall@k for `embed`, then `embed` + `rerank`) built from P2 output.
+- `task` recipes: an `hrn-evals` suite over a realistic app, gated by its tests.
+- `record` recipes: invoices (gated by an invoicing app's own validation), job postings.
+- Multi-turn `qa`.
+- **Done when:** each consumer runs its new eval or tests on generated data in its own CI.
+
+### [ ] P4: in the cluster
+- A nightly job on the local cluster (or a job type on hrn-server once it exists).
+- The model stays on the Windows host: GPU access from k3d containers on Docker Desktop is not
+  available for this AMD card, so the cluster calls the host's endpoint
+  (`host.k3d.internal`). Revisit only if `inference` moves to a Linux host.
+- **Done when:** a scheduled run writes a dataset and the next night's run is diffed against it.
+
+## Left out on purpose
+
+- Fine-tuning datasets: no measured need yet (the same rule as in `inference`).
+- A web UI or API: the consumers are programs and CI jobs; a CLI and files serve them.
+- Any real personal data as a seed. Profiles, invoices and postings are synthetic from the start.
