@@ -76,7 +76,7 @@ recipe ─► source ─► sample (seeded) ─► generate (schema-constrained)
 | Structured output | Grammar-constrained decoding (`response_format` JSON Schema) | Malformed output cannot happen, so retries are only for network and timeouts. A parse-and-retry loop wastes GPU time and biases the set towards easy records. |
 | Storage | Files: JSONL plus a manifest, versioned by directory | Every consumer reads files (`hrn eval`, test fixtures). MLflow or a database adds a service to keep running for no reader that needs it. |
 | Orchestration | None at first: one process, the cache makes it restartable | A queue (Postgres `SKIP LOCKED`, as in hrn-server) is added only when runs move to the cluster in P4. |
-| Model | The local model from `inference` (Gemma 4 26B-A4B Q4_0 as of 2026-10-01); judge from another family (planned: Qwen3.6-35B-A3B) | No hosted API key yet; Apache-2.0 weights, so the data can be used for anything, including training, later. |
+| Model | Generator **gpt-oss-20b** (MXFP4, fully on the GPU); judge **Gemma 4 26B-A4B**, a second pass with that model loaded; Ornith-1.5-9B as the alternative generator. Chosen 2026-10-01, replacing Gemma 4 26B as generator. | No hosted API key yet. Measured on this PC (`inference` PLAN.md, the agent benchmark's results): gpt-oss-20b is the fastest model that passes nearly every eval task (164 t/s decode, 20/21) and produced valid schema-shaped QA records 8 of 8 at about 11,000 an hour; Gemma 4 26B passes as often but runs 4× slower because it does not fit in VRAM, which matters less for a judge that writes short verdicts. Generator and judge come from different families (OpenAI, Google), so the judge does not share the generator's blind spots. Both Apache-2.0 (Ornith is MIT), so the data can be used for anything, including training, later. |
 
 ## Phases (one PR each; a phase is done only when its definition of done was observed)
 
@@ -88,6 +88,12 @@ recipe ─► source ─► sample (seeded) ─► generate (schema-constrained)
   `"chat_template_kwargs": {"enable_thinking": false}` (otherwise Gemma 4 spends the token
   budget reasoning and returns empty content), and keep `--parallel` at 4. The seed alone does
   not make runs reproducible under concurrency; the cache does.
+- [x] Generator measured (2026-10-01): gpt-oss-20b on the same server settings (4 slots, `--jinja`,
+  nothing on the CPU) returned a valid record for the QA schema 8 times out of 8 with thinking off,
+  median 58 output tokens, about 11,000 records an hour at 4 concurrent requests, on a short
+  passage. Ornith-1.5-9B: 8 of 8, about 6,650 an hour. Longer passages lower both; P1 measures
+  the real rate. gpt-oss-20b also reads `"reasoning_effort": "low"` from `chat_template_kwargs`;
+  send it beside `enable_thinking: false`, since each model family reads its own key.
 - The first consumer and its size, chosen: proposed, a retrieval eval for the bridge, about 300
   QA pairs over a corpus whose licence allows it (the bridge's and hrn's own docs to start).
 - 50 hand-labelled samples format agreed (the calibration set for P2).
