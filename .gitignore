@@ -2,3 +2,5 @@
 out/
 *.gguf
 .env
+CLAUDE.local.md
+.claude/settings.local.json
