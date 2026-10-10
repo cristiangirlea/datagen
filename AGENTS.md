@@ -46,9 +46,15 @@ that runs the same, and a Checks section here listing them.
 
 ## Working rules
 
-- One branch per change (short name, like `model-choice`), one PR; **the owner merges**. Never
-  `gh pr merge`, never push to `main`, never tag, release or deploy: hand the owner the command.
-  P4 (the nightly cluster job) is a deploy: prepare it, the owner applies it.
+- One branch per change (short name, like `model-choice`), one PR. **Everything is tested before
+  a merge**: the full local checks (`/check`, once P1 adds it), tests for every behaviour the
+  change adds or alters, and CI green on the owner's runner (once there is CI). Only then may an
+  agent merge its PR, and only through the PR (`gh pr merge <n> --merge --delete-branch
+  --match-head-commit <sha>`), when an independent review ran and its findings are fixed, a
+  security read of the diff has nothing open, and the head being merged is the commit all of
+  that ran on. What could not be tested is said in the PR and waits for the owner. Never
+  auto-merge (`--auto`) or `--admin`, never push to `main`, never tag, release or deploy: hand
+  the owner the command. P4 (the nightly cluster job) is a deploy: prepare it, the owner applies it.
 - Commit messages and PR titles are plain sentences, optionally an area first
   (`plan: gpt-oss-20b generates, Gemma 4 26B judges`). No conventional-commit prefixes, no
   emoji, no AI attribution lines.
