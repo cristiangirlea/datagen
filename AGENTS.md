@@ -61,7 +61,8 @@ that adds the Go module (P1) also adds a workflow on `vars.CI_RUNNER` running `g
   before those final checks and review, or for a conflict. What could not be tested is said in
   the PR and waits for the owner. Never auto-merge (`--auto`) or `--admin`, never push to
   `main`, never tag or release: hand the owner the command. P4 (the nightly cluster job) is a
-  deploy: prepare it; it ships as a release only when the owner asks.
+  deploy: prepare it; it ships as a release only when the owner asks, which is why the settings
+  put `kubectl apply` and `docker push` in `ask` (each needs the owner's yes), not in `allow`.
 - **Reviews are text, commits are changes.** Findings and the reason for each fix go in the
   review on the PR, never a commit per finding or round: everything found before the commit
   exists goes into it; after that, a new finding is one more review entry and one more commit for
