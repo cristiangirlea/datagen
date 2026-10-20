@@ -60,7 +60,11 @@
       "Bash(gh pr create *)",
       "Bash(git push *)",
       "PowerShell(gh pr create *)",
-      "PowerShell(git push *)"
+      "PowerShell(git push *)",
+      "Bash(kubectl apply *)",
+      "PowerShell(kubectl apply *)",
+      "Bash(docker push *)",
+      "PowerShell(docker push *)"
     ],
     "deny": [
       "Bash(git push --force *)",
@@ -107,7 +111,21 @@
       "Bash(gh pr merge *--auto*)",
       "Bash(gh pr merge *--admin*)",
       "PowerShell(gh pr merge *--auto*)",
-      "PowerShell(gh pr merge *--admin*)"
+      "PowerShell(gh pr merge *--admin*)",
+      "Bash(git tag *)",
+      "PowerShell(git tag *)",
+      "Bash(git push *--follow-tags*)",
+      "PowerShell(git push *--follow-tags*)",
+      "Bash(git push * tag *)",
+      "PowerShell(git push * tag *)",
+      "Bash(git push * main *)",
+      "PowerShell(git push * main *)",
+      "Bash(gh release *)",
+      "PowerShell(gh release *)",
+      "Bash(gh repo edit *)",
+      "PowerShell(gh repo edit *)",
+      "Read(**/*.p12)",
+      "Read(**/*.pfx)"
     ]
   }
 }

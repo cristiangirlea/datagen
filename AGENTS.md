@@ -18,9 +18,10 @@ and its reason.
 
 ## Checks
 
-None yet: there is no code and no CI. The PR that adds the Go module (P1) also adds a workflow on
-`vars.CI_RUNNER` running `go vet ./...` and `go test ./...`, a `.claude/skills/check/SKILL.md`
-that runs the same, and a Checks section here listing them.
+There is no code and no CI yet. Until P1 the full local checks are `git diff --check
+origin/main...HEAD` and `.claude/settings.json` parsing (`node -e "JSON.parse(...)"`). The PR
+that adds the Go module (P1) also adds a workflow on `vars.CI_RUNNER` running `go vet ./...` and
+`go test ./...`, a `.claude/skills/check/SKILL.md` that runs the same, and lists them here.
 
 ## Repository rules
 
@@ -46,19 +47,34 @@ that runs the same, and a Checks section here listing them.
 
 ## Working rules
 
-- One branch per change (short name, like `model-choice`), one PR. **Everything is tested before
-  a merge**: the full local checks (`/check`, once P1 adds it), tests for every behaviour the
-  change adds or alters, and CI green on the owner's runner (once there is CI). Only then may an
-  agent merge its PR, and only through the PR (`gh pr merge <n> --merge --delete-branch
-  --match-head-commit <sha>`), when an independent review ran and its findings are fixed, a
-  security read of the diff has nothing open, and the head being merged is the commit all of
-  that ran on. What could not be tested is said in the PR and waits for the owner. Never
-  auto-merge (`--auto`) or `--admin`, never push to `main`, never tag, release or deploy: hand
-  the owner the command. P4 (the nightly cluster job) is a deploy: prepare it, the owner applies it.
+- **A branch delivers what it is for, nothing else.** One purpose per branch (one `PLAN.md`
+  phase or issue; short name, like `model-choice`) and one PR. Larger work is a feature branch:
+  each piece is a branch whose PR targets it under every condition below, and the feature branch
+  reaches `main` through one PR. The branch finishes everything its phase or issue asks. A defect
+  in what the branch touches is fixed here; one elsewhere gets an issue and its own branch.
+- **Everything is tested before a merge**: the full local checks (see Checks; with no CI they
+  are the gate) and tests for every behaviour the change adds or alters; once CI exists, also CI
+  green on the owner's runners. Only then may an agent merge its PR, and only through the PR
+  (`gh pr merge <n> --merge --delete-branch --match-head-commit <sha>`), when an independent
+  review ran and every defect it found is fixed in the branch, a security read of the diff has
+  nothing open, and the head being merged is the commit all of that ran on. Merge `main` in once
+  before those final checks and review, or for a conflict. What could not be tested is said in
+  the PR and waits for the owner. Never auto-merge (`--auto`) or `--admin`, never push to
+  `main`, never tag or release: hand the owner the command. P4 (the nightly cluster job) is a
+  deploy: prepare it; it ships as a release only when the owner asks.
+- **Reviews are text, commits are changes.** Findings and the reason for each fix go in the
+  review on the PR, never a commit per finding or round: everything found before the commit
+  exists goes into it; after that, a new finding is one more review entry and one more commit for
+  all of it. Every defect, security point or missing test in what the branch touches is fixed
+  before the push, blocking or not; nits (wording, naming, style) are dropped, at most a line in
+  the PR; only work outside the branch, or a choice for the owner, becomes an issue (never a
+  follow-up of a follow-up).
 - Commit messages and PR titles are plain sentences, optionally an area first
   (`plan: gpt-oss-20b generates, Gemma 4 26B judges`). No conventional-commit prefixes, no
-  emoji, no AI attribution lines.
-- Private repository: CI spends no GitHub Actions minutes. Linux jobs run on `vars.CI_RUNNER`,
-  Windows on `vars.CI_RUNNER_WINDOWS`; never add a hosted-runner fallback.
+  emoji, no AI attribution anywhere (no `Co-Authored-By` or "Generated with" in commits, PR
+  text or docs). Commits use the owner's identity: check `git config user.email` first.
+- Private repository: CI spends no GitHub Actions minutes. When CI is added, Linux jobs run only
+  on `vars.CI_RUNNER`, Windows on `vars.CI_RUNNER_WINDOWS` (merged code only, not PRs); never a
+  hosted-runner fallback.
 - Secrets (`.env`, API keys for a hosted endpoint) are never read, printed or committed.
 - Small diffs: don't restyle what you didn't change. Not sure? Ask, with one proposal.
