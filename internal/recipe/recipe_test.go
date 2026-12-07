@@ -3,6 +3,7 @@ package recipe
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -166,7 +167,16 @@ func TestParseRefuses(t *testing.T) {
 		{"text after the recipe", base + ` {}`, "more than one JSON value in the file"},
 		{"a missing kind", swap(t, base, `"kind": "record",`, ``), "kind is missing"},
 		{"an unknown kind", swap(t, base, `"kind": "record"`, `"kind": "poem"`), `unknown kind "poem"`},
-		{"kind qa", swap(t, base, `"kind": "record"`, `"kind": "qa"`), "kind qa is not built yet"},
+		{"kind qa with the members of a record recipe", swap(t, base, `"kind": "record"`, `"kind": "qa"`), "inputs is a member of record recipes only"},
+		{"a member of qa recipes", swap(t, base, `"seed": 42,`, `"seed": 42, "count": 3,`), "count is a member of qa recipes only"},
+		{"a judge", swap(t, base, `"seed": 42,`, `"seed": 42, "judge": {},`), "judge is a member of qa recipes only"},
+		{"a judge that is null", swap(t, base, `"seed": 42,`, `"seed": 42, "judge": null,`), "judge is a member of qa recipes only"},
+		{"a corpus that is null", swap(t, base, `"seed": 42,`, `"seed": 42, "corpus": null,`), "corpus is a member of qa recipes only"},
+		{"a count that is null", swap(t, base, `"seed": 42,`, `"seed": 42, "count": null,`), "count is a member of qa recipes only"},
+		{"categories that are null", swap(t, base, `"seed": 42,`, `"seed": 42, "categories": null,`), "categories is a member of qa recipes only"},
+		{"an unanswerable member that is null", swap(t, base, `"seed": 42,`, `"seed": 42, "unanswerable": null,`), "unanswerable is a member of qa recipes only"},
+		{"an unanswerable prompt that is empty", swap(t, base, `"seed": 42,`, `"seed": 42, "unanswerable_prompt": "",`), "unanswerable_prompt is a member of qa recipes only"},
+		{"a family that is no name", swap(t, base, `"id": "gpt-oss-20b",`, `"id": "gpt-oss-20b", "family": "two words",`), "model.family must be 1 to 64 letters, digits, '_' or '-'"},
 		{"kind task", swap(t, base, `"kind": "record"`, `"kind": "task"`), "kind task is not built yet"},
 		{"a missing name", swap(t, base, `"name": "postings",`, ``), "name must be 1 to 64 letters, digits, '_' or '-'"},
 		{"a name with a space", swap(t, base, `"name": "postings"`, `"name": "job postings"`), "name must be 1 to 64 letters, digits, '_' or '-'"},
@@ -303,7 +313,62 @@ func TestLoad(t *testing.T) {
 	}
 
 	missing := filepath.Join(t.TempDir(), "no such recipe.json")
-	if _, err := Load(missing); err == nil || !strings.HasPrefix(err.Error(), "recipe: ") {
-		t.Errorf("a missing file: err = %v", err)
+	if _, err := Load(missing); err == nil || !strings.HasPrefix(err.Error(), "recipe: open "+missing+": ") {
+		t.Errorf("a missing file: err = %v, want it to name the file by its path", err)
+	}
+	inNoFolder := filepath.Join(t.TempDir(), "no such folder", "recipe.json")
+	if _, err := Load(inNoFolder); err == nil || !strings.HasPrefix(err.Error(), "recipe: open "+inNoFolder+": ") {
+		t.Errorf("a file in a missing folder: err = %v, want it to name the file by its path", err)
+	}
+}
+
+func TestUnreadableRecipeIsRefusedInTheWordsOfTheSystem(t *testing.T) {
+	dir := t.TempDir()
+	for _, path := range []string{filepath.Join(dir, "no such recipe.json"), filepath.Join(dir, "no such folder", "recipe.json"), dir, ""} {
+		_, opened := os.ReadFile(path)
+		if opened == nil {
+			t.Fatalf("%q can be read", path)
+		}
+		if _, err := Load(path); err == nil || err.Error() != "recipe: "+opened.Error() {
+			t.Errorf("Load(%q): err = %v, want what reading the path says: %v", path, err, opened)
+		}
+	}
+}
+
+func TestRecordRecipeInAFolderThatCanOnlyBeSearched(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("needs permissions that bind: not on Windows, not as root")
+	}
+	top := t.TempDir()
+	searched, elsewhere := filepath.Join(top, "searched"), filepath.Join(top, "elsewhere")
+	for dir, name := range map[string]string{searched: "searched", elsewhere: "elsewhere"} {
+		if err := os.Mkdir(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "recipe.json"), []byte(swap(t, base, `"name": "postings"`, `"name": "`+name+`"`)), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	links := map[string]string{"beside.json": "recipe.json", "leaving.json": filepath.Join("..", "elsewhere", "recipe.json")}
+	for link, target := range links {
+		if err := os.Symlink(target, filepath.Join(searched, link)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, dir := range []string{searched, elsewhere} {
+		if err := os.Chmod(dir, 0o111); err != nil {
+			t.Fatal(err)
+		}
+		// Listed again, so the test's folder can be removed.
+		t.Cleanup(func() { os.Chmod(dir, 0o755) })
+	}
+	if _, err := os.ReadDir(searched); err == nil {
+		t.Skip("a folder without read permission can be listed here")
+	}
+	for file, want := range map[string]string{"recipe.json": "searched", "beside.json": "searched", "leaving.json": "elsewhere"} {
+		path := filepath.Join(searched, file)
+		if r, err := Load(path); err != nil || r.Name != want || r.Kind != "record" {
+			t.Errorf("Load(%s) = %+v, %v; want the record recipe %q: its file can be read", path, r, err, want)
+		}
 	}
 }

@@ -598,3 +598,176 @@ func TestCancelEndsTheBackoff(t *testing.T) {
 		t.Errorf("%d requests, want 1", count.Load())
 	}
 }
+
+func TestHideResponseTextKeepsTheServersWordsOutOfErrors(t *testing.T) {
+	// A server can repeat the prompt in what it answers, and a prompt can hold a document.
+	const echoed = "PROMPT-ECHO-5561"
+	cases := []struct {
+		name   string
+		status int
+		body   string
+		want   string
+	}{
+		{"a refused request", 400, `{"error":"cannot use ` + echoed + `"}`, "HTTP 400"},
+		{"a failing server", 503, echoed, "HTTP 503 (after 4 attempts)"},
+		{"a member twice, named by the prompt", 200, `{"choices":[{"message":{"content":"a"},"finish_reason":"stop"}],"` + echoed + `":1,"` + echoed + `":2}`, "response has a member twice"},
+		{"no completion", 200, `{"` + echoed + `":true}`, "response has no choices"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			srv, _ := serve(t, func(int) (int, string) { return tc.status, tc.body })
+			quiet := testClient()
+			quiet.HideResponseText = true
+			_, err := quiet.Complete(context.Background(), srv.URL, nil)
+			if want := "POST " + srv.URL + "/chat/completions: " + tc.want; err == nil || err.Error() != want {
+				t.Fatalf("err = %v, want %q", err, want)
+			}
+		})
+	}
+	// A reply is read as before.
+	srv, _ := serve(t, func(int) (int, string) { return 200, okReply })
+	quiet := testClient()
+	quiet.HideResponseText = true
+	if reply, err := quiet.Complete(context.Background(), srv.URL, nil); err != nil || reply.Content != `{"a":1}` {
+		t.Errorf("reply = %+v, %v", reply, err)
+	}
+}
+
+func TestHideResponseTextKeepsNoConnectionForTheNextRequest(t *testing.T) {
+	// connections counts the connections three requests in a row arrive on, and how many of the requests asked for theirs to be closed.
+	connections := func(t *testing.T, c *Client) (count, closing int) {
+		t.Helper()
+		var opened, asked atomic.Int64
+		srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			io.Copy(io.Discard, r.Body)
+			if r.Close {
+				asked.Add(1)
+			}
+			io.WriteString(w, okReply)
+		}))
+		srv.Config.ConnState = func(_ net.Conn, state http.ConnState) {
+			if state == http.StateNew {
+				opened.Add(1)
+			}
+		}
+		srv.Start()
+		defer srv.Close()
+		for range 3 {
+			if _, err := c.Complete(context.Background(), srv.URL, nil); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return int(opened.Load()), int(asked.Load())
+	}
+	quiet := testClient()
+	quiet.HideResponseText = true
+	// What a server writes on an idle connection is logged by the transport itself: there is none.
+	if count, closing := connections(t, quiet); count != 3 || closing != 3 {
+		t.Errorf("with HideResponseText: %d connections for 3 requests, %d of them asking for theirs to be closed; want 3 and 3", count, closing)
+	}
+	if count, closing := connections(t, testClient()); count != 1 || closing != 0 {
+		t.Errorf("without it: %d connections for 3 requests, %d of them asking for theirs to be closed; want the one connection reused", count, closing)
+	}
+}
+
+// rawServer answers every request with these bytes, whatever they are, and closes the connection.
+func rawServer(t *testing.T, response string) *httptest.Server {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		io.Copy(io.Discard, r.Body)
+		conn, _, err := w.(http.Hijacker).Hijack()
+		if err != nil {
+			return
+		}
+		io.WriteString(conn, response)
+		conn.Close()
+	}))
+	t.Cleanup(srv.Close)
+	return srv
+}
+
+func TestHideResponseTextGivesEveryFailedRoundTripAFixedMessage(t *testing.T) {
+	// The transport quotes a status line or a header's value in its own errors.
+	const echoed = "PROMPT-ECHO-5561"
+	quiet := func() *Client {
+		c := testClient()
+		c.HideResponseText = true
+		return c
+	}
+	failed := func(t *testing.T, c *Client, endpoint string, want ...string) {
+		t.Helper()
+		_, err := c.Complete(context.Background(), endpoint, nil)
+		for _, message := range want {
+			if err != nil && err.Error() == "POST "+endpoint+"/chat/completions: "+message {
+				return
+			}
+		}
+		t.Errorf("err = %v, want POST %s/chat/completions: and one of %q", err, endpoint, want)
+	}
+
+	malformed := []struct {
+		name     string
+		response string
+		// quoted is set where the transport's own message repeats the server's bytes.
+		quoted bool
+	}{
+		{"a status line that is none", echoed + "\r\n\r\n", true},
+		{"a status code that is none", "HTTP/1.1 " + echoed + " OK\r\n\r\n", true},
+		{"a transfer encoding the client does not know", "HTTP/1.1 200 OK\r\nTransfer-Encoding: " + echoed + "\r\n\r\n{}", true},
+		{"a content length that is none", "HTTP/1.1 200 OK\r\nContent-Length: " + echoed + "\r\n\r\n{}", true},
+		{"a chunk length that is none", "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n" + echoed + "\r\n", false},
+	}
+	for _, tc := range malformed {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := rawServer(t, tc.response)
+			failed(t, quiet(), srv.URL, "response malformed")
+			// Without the setting the transport's own message is shown, as before.
+			_, err := testClient().Complete(context.Background(), srv.URL, nil)
+			if err == nil || strings.Contains(err.Error(), "response malformed") || (tc.quoted && !strings.Contains(err.Error(), echoed)) {
+				t.Errorf("without HideResponseText: err = %v, want the transport's message", err)
+			}
+		})
+	}
+
+	t.Run("a connection closed without an answer", func(t *testing.T) {
+		// Closed with the request unread or read, the client sees an end of file or a reset.
+		failed(t, quiet(), rawServer(t, "").URL, "connection closed (after 4 attempts)", "connection failed (after 4 attempts)")
+	})
+	t.Run("a response cut off in its body", func(t *testing.T) {
+		failed(t, quiet(), rawServer(t, "HTTP/1.1 200 OK\r\nContent-Length: 100\r\n\r\n{\""+echoed).URL, "connection closed (after 4 attempts)", "connection failed (after 4 attempts)")
+	})
+	t.Run("no server", func(t *testing.T) {
+		srv := httptest.NewServer(http.NotFoundHandler())
+		endpoint := srv.URL
+		srv.Close()
+		failed(t, quiet(), endpoint, "connection failed (after 4 attempts)")
+	})
+	t.Run("a server that does not answer in time", func(t *testing.T) {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			io.Copy(io.Discard, r.Body)
+			select {
+			case <-r.Context().Done():
+			case <-time.After(5 * time.Second):
+			}
+		}))
+		defer srv.Close()
+		c := quiet()
+		c.Timeout, c.Retries = 100*time.Millisecond, 1
+		failed(t, c, srv.URL, "timed out (after 2 attempts)")
+	})
+	t.Run("a name that does not resolve", func(t *testing.T) {
+		c, _ := failingDials(&net.DNSError{Err: "no such host", Name: echoed + ".example.invalid", IsNotFound: true})
+		c.HideResponseText = true
+		failed(t, c, "http://models.example.invalid/v1", "lookup failed")
+	})
+	t.Run("a certificate that is not trusted", func(t *testing.T) {
+		srv := httptest.NewUnstartedServer(http.NotFoundHandler())
+		srv.Config.ErrorLog = log.New(io.Discard, "", 0)
+		srv.StartTLS()
+		defer srv.Close()
+		failed(t, quiet(), srv.URL, "certificate verification failed")
+	})
+	t.Run("a request that cannot be sent", func(t *testing.T) {
+		failed(t, quiet(), "ftp://127.0.0.1/v1", "request failed")
+	})
+}

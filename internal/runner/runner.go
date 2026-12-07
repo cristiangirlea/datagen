@@ -12,7 +12,9 @@ import (
 	"github.com/cristiangirlea/datagen/internal/dataset"
 	"github.com/cristiangirlea/datagen/internal/filter"
 	"github.com/cristiangirlea/datagen/internal/model"
+	"github.com/cristiangirlea/datagen/internal/qa"
 	"github.com/cristiangirlea/datagen/internal/recipe"
+	"github.com/cristiangirlea/datagen/internal/schema"
 )
 
 // Options is one run; a nil Client means the default one.
@@ -44,7 +46,11 @@ func Run(ctx context.Context, opt Options) (Summary, error) {
 	}
 	// Both directories are tried before the first call: no model time is spent on a run that cannot be saved.
 	// The output directory stays open from here to the publish: the path is not followed a second time.
-	out, err := dataset.Open(opt.Out, rec.Hash)
+	want := dataset.Expect{Recipe: rec.Hash}
+	if rec.Kind == "qa" {
+		want.Corpus = rec.Documents().SHA256
+	}
+	out, err := dataset.OpenFor(opt.Out, want)
 	if err != nil {
 		return Summary{}, fmt.Errorf("output directory: %w", err)
 	}
@@ -54,11 +60,7 @@ func Run(ctx context.Context, opt Options) (Summary, error) {
 		return Summary{}, fmt.Errorf("cache directory: %w", err)
 	}
 	defer store.Close()
-	client := opt.Client
-	if client == nil {
-		client = model.NewClient()
-	}
-	keys, calls, hits, err := fetch(ctx, rec, store, client, opt.Parallel)
+	keys, count, err := fetch(ctx, rec, store, clientFor(opt.Client, rec.Kind == "qa"), opt.Parallel)
 	if err != nil {
 		return Summary{}, err
 	}
@@ -66,22 +68,38 @@ func Run(ctx context.Context, opt Options) (Summary, error) {
 	if err != nil {
 		return Summary{}, err
 	}
-	summary.Calls, summary.CacheHits = calls, hits
+	summary.Calls, summary.CacheHits = int(count.calls.Load()), int(count.hits.Load())
 	return summary, nil
 }
 
-// fetch leaves every reply in the cache and returns only the keys: the replies themselves can be large.
-func fetch(parent context.Context, rec *recipe.Recipe, store *cache.Cache, client *model.Client, parallel int) ([]string, int, int, error) {
-	n := rec.Records()
-	// Each worker writes only the slots of the indexes it took; the slice is read after Wait.
-	keys := make([]string, n)
+// clientFor is the client of a run. One whose prompts hold documents keeps the server's words out of its errors.
+func clientFor(given *model.Client, documents bool) *model.Client {
+	client := given
+	if client == nil {
+		client = model.NewClient()
+	}
+	if documents {
+		quiet := *client
+		quiet.HideResponseText = true
+		client = &quiet
+	}
+	return client
+}
+
+// tally counts a phase's model calls and the replies the cache had; the workers share it.
+type tally struct {
+	calls, hits atomic.Int64
+}
+
+// each runs work for every index below n and stops at the first error.
+func each(parent context.Context, n, parallel int, work func(ctx context.Context, i int) error) error {
 	ctx, cancel := context.WithCancel(parent)
 	defer cancel()
 	var (
-		next, calls, hits atomic.Int64
-		once              sync.Once
-		firstErr          error
-		wg                sync.WaitGroup
+		next     atomic.Int64
+		once     sync.Once
+		firstErr error
+		wg       sync.WaitGroup
 	)
 	// One worker per server slot: a worker has at most one request in flight.
 	for range min(parallel, n) {
@@ -91,57 +109,76 @@ func fetch(parent context.Context, rec *recipe.Recipe, store *cache.Cache, clien
 				if i >= n {
 					return
 				}
-				key, hit, err := one(ctx, rec, store, client, i)
-				if err != nil {
+				if err := work(ctx, i); err != nil {
 					once.Do(func() {
-						firstErr = fmt.Errorf("record %d: %w", i, err)
+						firstErr = err
 						cancel()
 					})
 					return
-				}
-				keys[i] = key
-				if hit {
-					hits.Add(1)
-				} else {
-					calls.Add(1)
 				}
 			}
 		})
 	}
 	wg.Wait()
 	if parent.Err() != nil {
-		return nil, 0, 0, errors.New("interrupted; the replies received so far are cached")
+		return errors.New("interrupted; the replies received so far are cached")
 	}
-	if firstErr != nil {
-		return nil, 0, 0, firstErr
-	}
-	return keys, int(calls.Load()), int(hits.Load()), nil
+	return firstErr
 }
 
-func one(ctx context.Context, rec *recipe.Recipe, store *cache.Cache, client *model.Client, i int) (key string, hit bool, err error) {
-	body, err := request(rec, i).Body()
+// fetch leaves every reply in the cache and returns only the keys: the replies themselves can be large.
+func fetch(ctx context.Context, rec *recipe.Recipe, store *cache.Cache, client *model.Client, parallel int) ([]string, *tally, error) {
+	// Each worker writes only the slots of the indexes it took; the slice is read after every worker ended.
+	keys := make([]string, rec.Records())
+	count := &tally{}
+	err := each(ctx, len(keys), parallel, func(ctx context.Context, i int) error {
+		body, key, err := keyed(rec.Endpoint, rec.Model.FileSHA256, request(rec, i))
+		if err == nil {
+			err = ask(ctx, store, client, rec.Endpoint, key, body, count)
+		}
+		if err != nil {
+			return fmt.Errorf("record %d: %w", i, err)
+		}
+		keys[i] = key
+		return nil
+	})
 	if err != nil {
-		return "", false, err
+		return nil, nil, err
+	}
+	return keys, count, nil
+}
+
+// keyed is a request as it is sent, with its cache key.
+func keyed(endpoint, fileSHA256 string, r model.Request) (body []byte, key string, err error) {
+	body, err = r.Body()
+	if err != nil {
+		return nil, "", err
 	}
 	// Over the bytes that are sent: what the server sees and what the key covers cannot differ.
-	key = cache.Key(rec.Endpoint, rec.Model.FileSHA256, body)
+	return body, cache.Key(endpoint, fileSHA256, body), nil
+}
+
+// ask leaves the reply to the request in the cache, with a model call only when it is not there.
+func ask(ctx context.Context, store *cache.Cache, client *model.Client, endpoint, key string, body []byte, count *tally) error {
 	// An entry that cannot be used ends the run before any call for its record.
 	_, ok, err := store.Get(key)
 	if err != nil {
-		return "", false, fmt.Errorf("cache: %w", err)
+		return fmt.Errorf("cache: %w", err)
 	}
 	if ok {
-		return key, true, nil
+		count.hits.Add(1)
+		return nil
 	}
-	reply, err := client.Complete(ctx, rec.Endpoint, body)
+	reply, err := client.Complete(ctx, endpoint, body)
 	if err != nil {
-		return "", false, err
+		return err
 	}
 	// Stored even when the run is being cancelled: the reply is paid for. The write phase reads whichever reply the cache kept.
 	if _, err := store.Put(key, cache.Entry{Content: reply.Content, FinishReason: reply.FinishReason}); err != nil {
-		return "", false, fmt.Errorf("cache: %w", err)
+		return fmt.Errorf("cache: %w", err)
 	}
-	return key, false, nil
+	count.calls.Add(1)
+	return nil
 }
 
 func request(rec *recipe.Recipe, i int) model.Request {
@@ -151,6 +188,7 @@ func request(rec *recipe.Recipe, i int) model.Request {
 		messages = append(messages, model.Message{Role: "system", Content: system})
 	}
 	messages = append(messages, model.Message{Role: "user", Content: user})
+	raw, _ := rec.ReplySchema(i)
 	return model.Request{
 		Model:       rec.Model.ID,
 		Messages:    messages,
@@ -159,16 +197,54 @@ func request(rec *recipe.Recipe, i int) model.Request {
 		MaxTokens:   rec.Sampling.MaxTokens,
 		Seed:        rec.SeedFor(i),
 		SchemaName:  rec.Name,
-		Schema:      rec.Schema,
+		Schema:      raw,
 	}
+}
+
+// described is the part of a dataset's manifest that the recipe and its corpus decide: a run writes it, and the judge pass holds its input to it.
+func described(rec *recipe.Recipe) dataset.Manifest {
+	manifest := dataset.Manifest{
+		Recipe:   dataset.RecipeInfo{SHA256: rec.Hash, Name: rec.Name, Kind: rec.Kind},
+		Endpoint: rec.Endpoint,
+		Model:    dataset.ModelInfo{ID: rec.Model.ID, FileSHA256: rec.Model.FileSHA256, Family: rec.Model.Family},
+		Sampling: dataset.Sampling{
+			Temperature: rec.Sampling.Temperature,
+			TopP:        rec.Sampling.TopP,
+			MaxTokens:   rec.Sampling.MaxTokens,
+		},
+		Seed: rec.Seed,
+	}
+	if rec.Kind == "qa" {
+		// Other documents give other records: the directory of this dataset refuses them.
+		manifest.Corpus = &dataset.CorpusInfo{SHA256: rec.Documents().SHA256, Documents: len(rec.Documents().Documents)}
+	}
+	return manifest
 }
 
 var errInterruptedWrite = errors.New("interrupted; every reply is cached and nothing was published")
 
+// qaRecord is the record of data.jsonl that the tool builds from what it sampled and what the model replied.
+func qaRecord(i int, sample recipe.Sample, reply qa.Reply) qa.Record {
+	record := qa.Record{Index: i, Answerable: sample.Answerable, Categories: sample.Categories, Reply: reply}
+	for _, document := range sample.Documents {
+		record.DocumentIDs = append(record.DocumentIDs, document.ID)
+	}
+	return record
+}
+
 // Filters run here on every run, over cached and fresh replies alike, in record order.
 // Each reply is read back from the cache, one at a time.
 func write(ctx context.Context, rec *recipe.Recipe, store *cache.Cache, keys []string, out *dataset.Dir) (Summary, error) {
+	isQA := rec.Kind == "qa"
 	chain := filter.NewChain(filter.Complete{}, filter.Schema{Spec: rec.CompiledSchema()})
+	if isQA {
+		perRecord := func(i int) *schema.Schema {
+			_, compiled := rec.ReplySchema(i)
+			return compiled
+		}
+		// Quiet: a reason goes to rejects.jsonl beside the raw reply, and names nothing the reply says.
+		chain = filter.NewChain(filter.Complete{Quiet: true}, filter.Schema{For: perRecord, Quiet: true}, filter.Grounded{}, filter.NewDuplicate())
+	}
 	w, err := out.Create()
 	if err != nil {
 		return Summary{}, fmt.Errorf("output directory: %w", err)
@@ -186,33 +262,38 @@ func write(ctx context.Context, rec *recipe.Recipe, store *cache.Cache, keys []s
 		if !ok {
 			return Summary{}, fmt.Errorf("record %d: its reply is no longer in the cache", i)
 		}
-		verdict, err := chain.Apply(ctx, filter.Record{Index: i, Content: reply.Content, FinishReason: reply.FinishReason})
+		record := filter.Record{Index: i, Content: reply.Content, FinishReason: reply.FinishReason}
+		var sample recipe.Sample
+		if isQA {
+			sample = rec.Sample(i)
+			if sample.Answerable {
+				record.Document = &sample.Documents[0]
+			}
+		}
+		verdict, err := chain.Apply(ctx, record)
 		if err != nil {
 			return Summary{}, fmt.Errorf("record %d: %w", i, err)
 		}
-		if verdict.Accepted() {
-			summary.Accepted++
-			err = w.Accept(reply.Content)
-		} else {
+		switch {
+		case !verdict.Accepted():
 			summary.Rejected++
 			err = w.Reject(dataset.Reject{Index: i, Filter: verdict.Filter, Reason: verdict.Reason, Raw: reply.Content})
+		case isQA:
+			summary.Accepted++
+			var parsed qa.Reply
+			if parsed, err = qa.ParseReply(reply.Content); err == nil {
+				err = w.Keep(qaRecord(i, sample, parsed).Line())
+			}
+		default:
+			summary.Accepted++
+			err = w.Accept(reply.Content)
 		}
 		if err != nil {
 			return Summary{}, fmt.Errorf("output directory: record %d: %w", i, err)
 		}
 	}
-	manifest := dataset.Manifest{
-		Recipe:   dataset.RecipeInfo{SHA256: rec.Hash, Name: rec.Name, Kind: rec.Kind},
-		Endpoint: rec.Endpoint,
-		Model:    dataset.ModelInfo{ID: rec.Model.ID, FileSHA256: rec.Model.FileSHA256},
-		Sampling: dataset.Sampling{
-			Temperature: rec.Sampling.Temperature,
-			TopP:        rec.Sampling.TopP,
-			MaxTokens:   rec.Sampling.MaxTokens,
-		},
-		Seed:   rec.Seed,
-		Counts: dataset.Counts{Records: summary.Records, Accepted: summary.Accepted, Rejected: summary.Rejected},
-	}
+	manifest := described(rec)
+	manifest.Counts = dataset.Counts{Records: summary.Records, Accepted: summary.Accepted, Rejected: summary.Rejected}
 	for _, stat := range chain.Stats() {
 		manifest.Filters = append(manifest.Filters, dataset.NewFilterStat(stat.Name, stat.Checked, stat.Rejected))
 	}

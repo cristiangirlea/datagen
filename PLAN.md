@@ -119,14 +119,35 @@ recipe ─► source ─► sample (seeded) ─► generate (schema-constrained)
   `rejects.jsonl` and `manifest.json` as they are, and into another directory writes the same
   bytes; a run whose server fails halfway, and a process killed after part of its replies were
   cached, both finish on the next run and request only the seeds that were not answered before.
-- Still open: recipe kind `qa`, single-turn; then the "done when" and the real generation rate
-  (P0 leaves it to P1) observed against the local model.
+- Delivered since: recipe kind `qa`, single-turn. A corpus file beside the recipe (JSONL, read
+  only inside the recipe's folder); every record's document, and one value of each weighted
+  category, drawn from the seed and the record index through SHA-256, so a recipe samples the
+  same on any machine and Go version; an exact share of deliberately unanswerable records over
+  several documents; the schema of the reply owned by the tool (`question`, `answer`, `quote`;
+  `question` alone when unanswerable); the document id attached by the tool, never asked of the
+  model; the corpus hash in the manifest, so a changed corpus is another dataset. Against the
+  fake model server: a second run makes zero requests and leaves the three files as they are.
+- Still open: the "done when" and the real generation rate (P0 leaves it to P1) observed
+  against the local model.
 
 ### [ ] P2: the filters
 - Grounded, dedup and judge, with `rejects.jsonl` and per-filter counts in the manifest.
 - Thresholds calibrated on the 50 hand-labelled samples; precision and recall of the filter chain
   against those labels written here.
 - **Done when:** the numbers above are recorded and the chosen thresholds come from them.
+- Delivered so far, without the bridge and without thresholds: `grounded` as a verbatim check
+  (the quote of an answerable record must be in its document byte for byte); `duplicate` as
+  exact dedup (a question byte-identical to an earlier accepted one); and the judge pass,
+  `datagen judge`, a second run over a generated `qa` dataset that writes a judged dataset
+  directory. The judge is refused unless its family, model id and model file differ from the
+  generator's. Its verdicts are booleans: an answerable record is kept when its answer is
+  supported by its document, an unanswerable one when none of its sampled documents answers it;
+  a reply that is cut off or does not fit its schema rejects the record. Rejects and per-filter
+  counts are in `rejects.jsonl` and the manifest, the judge's beside generation's.
+- Still open: the bridge signals (the `rerank` score for grounding, dedup by `embed`
+  similarity), which need a bridge client; the 50 hand labels and the thresholds calibrated on
+  them, with precision and recall written here; the real generation and judging rates; a run
+  of both passes against the local models.
 
 ### [ ] P3: the consumers
 - Bridge: a retrieval eval (recall@k for `embed`, then `embed` + `rerank`) built from P2 output.
