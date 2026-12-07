@@ -207,8 +207,6 @@ func TestProbeLinksRemovesOnlyWhatIsStillItsOwnFile(t *testing.T) {
 		t.Run("another file at "+name, func(t *testing.T) {
 			dir := t.TempDir()
 			root := openRoot(t, dir)
-			// There before the swap, so it cannot be given the identity of the file it replaces.
-			write(t, filepath.Join(dir, "other"), "not the probe's\n")
 			var linked [2]string
 			var swapErr error
 			real := Link
@@ -217,7 +215,10 @@ func TestProbeLinksRemovesOnlyWhatIsStillItsOwnFile(t *testing.T) {
 					return err
 				}
 				linked = [2]string{oldname, newname}
-				swapErr = os.Rename(filepath.Join(dir, "other"), filepath.Join(dir, linked[which]))
+				// The probe's file is still open, so the new file cannot be given its identity.
+				if swapErr = os.Remove(filepath.Join(dir, linked[which])); swapErr == nil {
+					swapErr = os.WriteFile(filepath.Join(dir, linked[which]), []byte("not the probe's\n"), 0o644)
+				}
 				return nil
 			}
 			defer func() { Link = real }()
@@ -225,7 +226,7 @@ func TestProbeLinksRemovesOnlyWhatIsStillItsOwnFile(t *testing.T) {
 			if swapErr != nil || linked[which] == "" {
 				t.Fatalf("the test could not swap a file in at %q: %v", linked[which], swapErr)
 			}
-			if want := linked[which] + " is no longer the file the hard link probe created; it is left as it is"; err == nil || err.Error() != want {
+			if want := linked[which] + " is no longer the file this run created; it is left as it is"; err == nil || err.Error() != want {
 				t.Errorf("ProbeLinks = %v, want %q", err, want)
 			}
 			// The other name was still the probe's, and is removed.
@@ -264,4 +265,66 @@ func TestProbeLinksRemovesOnlyWhatIsStillItsOwnFile(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestRemoveOwnLeavesALinkToItsFileUnderAnotherName(t *testing.T) {
+	dir := t.TempDir()
+	root := openRoot(t, dir)
+	file, err := root.OpenFile("staged", os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer file.Close()
+	// The file moves away and a symbolic link to it takes its name: following the link would find the same file.
+	if err := os.Rename(filepath.Join(dir, "staged"), filepath.Join(dir, "moved")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("moved", filepath.Join(dir, "staged")); err != nil {
+		t.Skipf("symbolic links cannot be made here: %v", err)
+	}
+	if err := RemoveOwn(root, "staged", file); err == nil {
+		t.Error("RemoveOwn removed a symbolic link that leads to its file")
+	}
+	if info, err := os.Lstat(filepath.Join(dir, "staged")); err != nil || info.Mode()&fs.ModeSymlink == 0 {
+		t.Errorf("the symbolic link is gone or changed: %v, %v", info, err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "moved")); err != nil {
+		t.Errorf("the file itself: %v", err)
+	}
+}
+
+func TestRemoveOwnWithAClosedHandleRemovesNothing(t *testing.T) {
+	dir := t.TempDir()
+	root := openRoot(t, dir)
+	file, err := root.OpenFile("staged", os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+	if err != nil {
+		t.Fatal(err)
+	}
+	file.Close()
+	if err := RemoveOwn(root, "staged", file); err == nil {
+		t.Error("RemoveOwn with a closed handle did not fail")
+	}
+	if got := names(t, dir); len(got) != 1 || got[0] != "staged" {
+		t.Errorf("the directory holds %v, want the file left", got)
+	}
+}
+
+func TestPinRefusesAnotherFile(t *testing.T) {
+	dir := t.TempDir()
+	root := openRoot(t, dir)
+	created, err := root.OpenFile("created", os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer created.Close()
+	write(t, filepath.Join(dir, "other"), "someone else's\n")
+	if pin, err := Pin(root, "other", created); err == nil {
+		pin.Close()
+		t.Error("Pin accepted a file that is not the one created")
+	}
+	pin, err := Pin(root, "created", created)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pin.Close()
 }

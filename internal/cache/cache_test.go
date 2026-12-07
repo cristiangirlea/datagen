@@ -340,6 +340,110 @@ func links(t *testing.T, link func(root *os.Root, oldname, newname string) error
 	t.Cleanup(func() { rootfile.Link = real })
 }
 
+// swapIn puts another file at the name of the run's temporary file. The run still holds that file open, so the new one cannot be given its identity.
+func swapIn(t *testing.T, path string) {
+	t.Helper()
+	if err := os.Remove(path); err != nil {
+		t.Error(err)
+		return
+	}
+	if err := os.WriteFile(path, []byte("someone else's file\n"), 0o644); err != nil {
+		t.Error(err)
+	}
+}
+
+func TestPutLeavesATemporaryNameThatNowLeadsToAnotherFile(t *testing.T) {
+	dir := t.TempDir()
+	c := open(t, dir)
+	var tmp string
+	refusal := errors.New("the disk gave out")
+	links(t, func(_ *os.Root, oldname, newname string) error {
+		tmp = filepath.Join(dir, oldname)
+		swapIn(t, tmp)
+		return &os.LinkError{Op: "link", Old: oldname, New: newname, Err: refusal}
+	})
+	if _, err := c.Put(testKey, Entry{Content: `{"a":1}`, FinishReason: "stop"}); !errors.Is(err, refusal) {
+		t.Fatalf("Put = %v, want the link's error", err)
+	}
+	if data, err := os.ReadFile(tmp); err != nil || string(data) != "someone else's file\n" {
+		t.Errorf("the file swapped in at the temporary name holds %q (%v)", data, err)
+	}
+	if _, err := os.Stat(entryFile(dir, testKey)); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("an entry was stored: %v", err)
+	}
+}
+
+func TestAFailedWriteLeavesATemporaryNameThatNowLeadsToAnotherFile(t *testing.T) {
+	dir := t.TempDir()
+	c := open(t, dir)
+	var tmp string
+	refusal := errors.New("the disk gave out")
+	real := syncFile
+	syncFile = func(f *os.File) error {
+		tmp = f.Name()
+		if !filepath.IsAbs(tmp) {
+			tmp = filepath.Join(dir, tmp)
+		}
+		swapIn(t, tmp)
+		return refusal
+	}
+	t.Cleanup(func() { syncFile = real })
+	if _, err := c.Put(testKey, Entry{Content: `{"a":1}`, FinishReason: "stop"}); !errors.Is(err, refusal) {
+		t.Fatalf("Put = %v, want the sync's error", err)
+	}
+	if data, err := os.ReadFile(tmp); err != nil || string(data) != "someone else's file\n" {
+		t.Errorf("the file swapped in at the temporary name holds %q (%v)", data, err)
+	}
+}
+
+func TestAFailedWriteLeavesNoTemporaryFile(t *testing.T) {
+	dir := t.TempDir()
+	c := open(t, dir)
+	refusal := errors.New("the disk gave out")
+	real := syncFile
+	syncFile = func(*os.File) error { return refusal }
+	t.Cleanup(func() { syncFile = real })
+	if _, err := c.Put(testKey, Entry{Content: `{"a":1}`, FinishReason: "stop"}); !errors.Is(err, refusal) {
+		t.Fatalf("Put = %v, want the sync's error", err)
+	}
+	if names, err := os.ReadDir(filepath.Dir(entryFile(dir, testKey))); err != nil || len(names) != 0 {
+		t.Errorf("the bucket holds %v (%v), want nothing", names, err)
+	}
+}
+
+func TestAFailedCloseStoresNothing(t *testing.T) {
+	dir := t.TempDir()
+	c := open(t, dir)
+	refusal := errors.New("the write failed at close")
+	real := closeFile
+	closeFile = func(f *os.File) error {
+		real(f)
+		return refusal
+	}
+	t.Cleanup(func() { closeFile = real })
+	if _, err := c.Put(testKey, Entry{Content: `{"a":1}`, FinishReason: "stop"}); !errors.Is(err, refusal) {
+		t.Fatalf("Put = %v, want the close's error", err)
+	}
+	if names, err := os.ReadDir(filepath.Dir(entryFile(dir, testKey))); err != nil || len(names) != 0 {
+		t.Errorf("the bucket holds %v (%v), want nothing", names, err)
+	}
+}
+
+func TestAFailedPinLeavesNoTemporaryFile(t *testing.T) {
+	dir := t.TempDir()
+	c := open(t, dir)
+	refusal := errors.New("the file cannot be read back")
+	real := pinFile
+	pinFile = func(*os.Root, string, *os.File) (*os.File, error) { return nil, refusal }
+	t.Cleanup(func() { pinFile = real })
+	if _, err := c.Put(testKey, Entry{Content: `{"a":1}`, FinishReason: "stop"}); !errors.Is(err, refusal) {
+		t.Fatalf("Put = %v, want the pin's error", err)
+	}
+	if names, err := os.ReadDir(filepath.Dir(entryFile(dir, testKey))); err != nil || len(names) != 0 {
+		t.Errorf("the bucket holds %v (%v), want nothing", names, err)
+	}
+}
+
 func TestOpenFailsOnAFilesystemWithoutHardLinks(t *testing.T) {
 	dir := t.TempDir()
 	refusal := errors.New("function not implemented")

@@ -52,19 +52,15 @@ func ProbeLinks(root *os.Root, what string) error {
 	if err != nil {
 		return err
 	}
-	// Taken on the handle: what the names are compared with before they are removed.
-	own, err := file.Stat()
-	file.Close()
-	if err != nil {
-		return err
-	}
+	// Open until both names are cleaned up: what the names are compared with before they are removed.
+	defer file.Close()
 	if err = Link(root, first, second); err != nil {
 		err = fmt.Errorf("the %s directory needs a filesystem with hard links: %w", what, err)
 	} else {
-		err = removeOwn(root, second, own)
+		err = RemoveOwn(root, second, file)
 	}
 	// The first name is cleaned up whatever happened to the second, and its failure is told too.
-	if firstErr := removeOwn(root, first, own); err == nil {
+	if firstErr := RemoveOwn(root, first, file); err == nil {
 		return firstErr
 	} else if firstErr != nil {
 		return fmt.Errorf("%w; %w", err, firstErr)
@@ -72,14 +68,41 @@ func ProbeLinks(root *os.Root, what string) error {
 	return err
 }
 
-// removeOwn removes the name only while it still is the file the probe created.
-func removeOwn(root *os.Root, name string, own os.FileInfo) error {
+// Pin opens the file at name to read, and only if it is the file created is open on: a handle that holds its identity once created is closed.
+// Call it right after the exclusive create, while created is open, so the comparison cannot meet a reused identity.
+func Pin(root *os.Root, name string, created *os.File) (*os.File, error) {
+	own, err := created.Stat()
+	if err != nil {
+		return nil, err
+	}
+	pin, err := root.OpenFile(name, openFlags, 0)
+	if err != nil {
+		return nil, err
+	}
+	now, err := pin.Stat()
+	if err == nil && !os.SameFile(own, now) {
+		err = fmt.Errorf("%s is no longer the file this run created", name)
+	}
+	if err != nil {
+		pin.Close()
+		return nil, err
+	}
+	return pin, nil
+}
+
+// RemoveOwn removes the name only while it still leads to the file own is open on; with own closed it removes nothing.
+// An open file's identity cannot be given to a file put at the name. A swap between the look and the remove is not caught: the standard library has no remove that checks.
+func RemoveOwn(root *os.Root, name string, own *os.File) error {
+	held, err := own.Stat()
+	if err != nil {
+		return fmt.Errorf("%s is left as it is: %w", name, err)
+	}
 	now, err := root.Lstat(name)
 	if err != nil {
 		return err
 	}
-	if !os.SameFile(own, now) {
-		return fmt.Errorf("%s is no longer the file the hard link probe created; it is left as it is", name)
+	if !os.SameFile(held, now) {
+		return fmt.Errorf("%s is no longer the file this run created; it is left as it is", name)
 	}
 	return root.Remove(name)
 }

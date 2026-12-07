@@ -161,10 +161,14 @@ func (c *Cache) Put(key string, e Entry) (Entry, error) {
 	}
 	// Same directory as the entry: a link across volumes would fail.
 	tmp := filepath.Join(filepath.Dir(final), key+"."+rand.Text()+".tmp")
-	if err := c.writeNew(tmp, data); err != nil {
+	pin, err := c.writeNew(tmp, data)
+	if err != nil {
 		return Entry{}, err
 	}
-	defer c.root.Remove(tmp)
+	defer func() {
+		rootfile.RemoveOwn(c.root, tmp, pin)
+		pin.Close()
+	}()
 	// A link fails when the name exists, and the complete file appears at once: a killed run leaves no half entry.
 	linkErr := rootfile.Link(c.root, tmp, final)
 	if linkErr == nil {
@@ -181,22 +185,39 @@ func (c *Cache) Put(key string, e Entry) (Entry, error) {
 	return Entry{}, linkErr
 }
 
-func (c *Cache) writeNew(name string, data []byte) error {
+// syncFile, closeFile and pinFile are the file steps of a write; a test replaces one to fail it.
+var (
+	syncFile  = (*os.File).Sync
+	closeFile = (*os.File).Close
+	pinFile   = rootfile.Pin
+)
+
+// writeNew creates the file and returns a pin on it, which the removal of its name checks against.
+func (c *Cache) writeNew(name string, data []byte) (*os.File, error) {
 	file, err := c.root.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
 	if err != nil {
-		return err
+		return nil, err
+	}
+	pin, err := pinFile(c.root, name, file)
+	if err != nil {
+		// The write handle still holds the file: it checks the removal instead.
+		rootfile.RemoveOwn(c.root, name, file)
+		file.Close()
+		return nil, err
 	}
 	_, err = file.Write(data)
 	if err == nil {
-		err = file.Sync()
+		err = syncFile(file)
 	}
-	if closeErr := file.Close(); err == nil {
+	if closeErr := closeFile(file); err == nil {
 		err = closeErr
 	}
 	if err != nil {
-		c.root.Remove(name)
+		rootfile.RemoveOwn(c.root, name, pin)
+		pin.Close()
+		return nil, err
 	}
-	return err
+	return pin, nil
 }
 
 // replyHash covers the finish reason and the content, each behind its length: neither can be altered alone, nor a byte moved from one to the other.

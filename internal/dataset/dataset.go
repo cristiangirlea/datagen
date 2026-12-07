@@ -321,8 +321,10 @@ type Writer struct {
 type tmpFile struct {
 	name string
 	file *os.File
-	buf  *bufio.Writer
-	sum  hash.Hash
+	// pin is open on the created file until Abort: the name is removed only while it still leads there.
+	pin *os.File
+	buf *bufio.Writer
+	sum hash.Hash
 }
 
 // stage creates a file under a random name; the exclusive create never writes through a link planted at a name.
@@ -332,11 +334,24 @@ func (w *Writer) stage() (*tmpFile, error) {
 	if err != nil {
 		return nil, err
 	}
+	pin, err := pinFile(w.dir.root, name, file)
+	if err != nil {
+		// The write handle still holds the file: it checks the removal instead.
+		rootfile.RemoveOwn(w.dir.root, name, file)
+		file.Close()
+		return nil, err
+	}
 	sum := sha256.New()
-	t := &tmpFile{name: name, file: file, buf: bufio.NewWriter(io.MultiWriter(file, sum)), sum: sum}
+	t := &tmpFile{name: name, file: file, pin: pin, buf: bufio.NewWriter(io.MultiWriter(file, sum)), sum: sum}
 	w.staged = append(w.staged, t)
 	return t, nil
 }
+
+// closeFile and pinFile are file steps of staging; a test replaces one to fail it.
+var (
+	closeFile = (*os.File).Close
+	pinFile   = rootfile.Pin
+)
 
 // finish returns the SHA-256 of the bytes written.
 func (t *tmpFile) finish() (string, error) {
@@ -344,7 +359,7 @@ func (t *tmpFile) finish() (string, error) {
 	if err == nil {
 		err = t.file.Sync()
 	}
-	if closeErr := t.file.Close(); err == nil {
+	if closeErr := closeFile(t.file); err == nil {
 		err = closeErr
 	}
 	return hex.EncodeToString(t.sum.Sum(nil)), err
@@ -528,7 +543,8 @@ func (w *Writer) Abort() {
 	w.closed = true
 	for _, t := range w.staged {
 		t.file.Close()
-		w.dir.root.Remove(t.name)
+		rootfile.RemoveOwn(w.dir.root, t.name, t.pin)
+		t.pin.Close()
 	}
 }
 

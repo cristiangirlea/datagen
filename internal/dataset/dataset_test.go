@@ -430,6 +430,56 @@ func TestAbortRemovesOnlyWhatTheWriterCreated(t *testing.T) {
 	holds(t, dir, before)
 }
 
+func TestAbortLeavesAStagingNameThatNowLeadsToAnotherFile(t *testing.T) {
+	dir := t.TempDir()
+	w := fresh(t, dir)
+	if len(w.staged) != 2 {
+		t.Fatalf("the writer staged %d files, want 2", len(w.staged))
+	}
+	// Another file takes the name of the first staged one before the cleanup runs. The writer's pin
+	// is still open, so the new file cannot be given the identity of the one it replaces.
+	taken := w.staged[0]
+	if err := os.Remove(filepath.Join(dir, taken.name)); err != nil {
+		t.Fatal(err)
+	}
+	seed(t, dir, map[string]string{taken.name: "someone else's file\n"})
+
+	w.Abort()
+	// The replacement is left, and the writer's other staged file is still removed.
+	holds(t, dir, map[string]string{taken.name: "someone else's file\n"})
+}
+
+func TestAFailedClosePublishesNothing(t *testing.T) {
+	dir := t.TempDir()
+	seed(t, dir, bystanders())
+	w := fresh(t, dir)
+	refusal := errors.New("the write failed at close")
+	real := closeFile
+	closeFile = func(f *os.File) error {
+		real(f)
+		return refusal
+	}
+	t.Cleanup(func() { closeFile = real })
+	if err := w.Commit(ctx, sampleManifest()); !errors.Is(err, refusal) {
+		t.Fatalf("Commit = %v, want the close's error", err)
+	}
+	holds(t, dir, bystanders())
+}
+
+func TestAFailedPinLeavesNoStagedFile(t *testing.T) {
+	dir := t.TempDir()
+	seed(t, dir, bystanders())
+	d := opened(t, dir)
+	refusal := errors.New("the file cannot be read back")
+	real := pinFile
+	pinFile = func(*os.Root, string, *os.File) (*os.File, error) { return nil, refusal }
+	t.Cleanup(func() { pinFile = real })
+	if _, err := d.Create(); !errors.Is(err, refusal) {
+		t.Fatalf("Create = %v, want the pin's error", err)
+	}
+	holds(t, dir, bystanders())
+}
+
 func TestAcceptRefusesTextThatIsNotJSON(t *testing.T) {
 	w, err := opened(t, t.TempDir()).Create()
 	if err != nil {
