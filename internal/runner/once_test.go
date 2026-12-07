@@ -275,9 +275,9 @@ func TestCancelAfterTheFetchPhasePublishesNothing(t *testing.T) {
 	defer store.Close()
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	keys, calls, hits, err := fetch(ctx, rec, store, fastClient(), 1)
-	if err != nil || len(keys) != 2 || calls != 2 || hits != 0 {
-		t.Fatalf("fetch = %v, %d calls, %d hits, %v", keys, calls, hits, err)
+	keys, count, err := fetch(ctx, rec, store, fastClient(), 1)
+	if err != nil || len(keys) != 2 || count.calls.Load() != 2 || count.hits.Load() != 0 {
+		t.Fatalf("fetch = %v, %v", keys, err)
 	}
 	cancel()
 	if _, err = write(ctx, rec, store, keys, s.dir(rec)); err == nil || err.Error() != interrupted {

@@ -2,8 +2,8 @@
 
 Synthetic data for evals and test fixtures, generated with a local model: question/answer sets
 for retrieval evals, agent tasks for `hrn-evals`, and structured records (invoices, job postings)
-for application tests. **Built so far:** the runner for `record` recipes (schema-constrained
-model calls, the content-hash cache, the dataset directory); `PLAN.md` says what is next.
+for application tests. **Built so far:** `datagen run` for `record` and `qa` recipes (the cache, the
+write-once dataset directory) and `datagen judge`, the second pass; `PLAN.md` says what is next.
 
 `PLAN.md` is the work queue and holds every decision with its reason (language, model, storage,
 filters, contracts). A session reads it first, takes the first unchecked phase whose
@@ -14,10 +14,10 @@ and its reason.
 | Path | Holds |
 |---|---|
 | `PLAN.md` | Work queue (phases P0-P4), boundaries, contracts, filters, decisions. |
-| `README.md` | What the repository is for, and how to run a recipe. |
-| `cmd/datagen/` | The command: `datagen run <recipe.json> -o <dir> [--parallel N] [--cache DIR]`. |
-| `internal/` | `recipe` (parse, validate), `schema` (the JSON Schema subset), `model` (the chat call), `cache`, `filter` (the chain), `dataset` (the three files, written once), `rootfile` (the checked open and the hard-link probe both use), `runner` (ties them together). |
-| `examples/` | Recipes the README refers to; invented content only. |
+| `README.md` | What the repository is for, and how to run a recipe and the judge pass. |
+| `cmd/datagen/` | The command: `datagen run <recipe.json> -o <dir> [--parallel N] [--cache DIR]` and `datagen judge <recipe.json> --in <dir> -o <dir>`. |
+| `internal/` | `recipe` (parse, validate, sample), `corpus` (the documents of a `qa` recipe), `qa` (its reply schemas and its record), `schema` (the JSON Schema subset), `model` (the chat call), `cache`, `filter` (the chain; grounded, duplicate, judge), `dataset` (the three files, written once, and read by a later pass), `rootfile` (the checked open and the hard-link probe both use), `runner` (ties them together: `Run`, `Judge`). |
+| `examples/` | Recipes the README refers to, and the corpus of the `qa` one; invented content only. |
 | `.github/workflows/ci.yml` | CI on the owner's runner. `.claude/skills/check/` runs the same commands. |
 | `out/`, `.cache/` | Ignored: generated datasets and the model-call cache. |
 

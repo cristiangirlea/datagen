@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/cristiangirlea/datagen/internal/corpus"
 	"github.com/cristiangirlea/datagen/internal/schema"
 )
 
@@ -14,12 +15,21 @@ type Record struct {
 	Index        int
 	Content      string
 	FinishReason string
+	// Document is what an answerable qa record was written from; nil for every other record.
+	Document *corpus.Document
+	// Judged is the judge's replies about the record, one for each document it was asked about; only the judge filter reads it.
+	Judged []JudgeReply
 }
 
 // Filter accepts a record with an empty reason; an error means the check itself could not run.
 type Filter interface {
 	Name() string
 	Check(ctx context.Context, r Record) (reason string, err error)
+}
+
+// Scoped is a filter that is only about some records; the others pass it without being counted.
+type Scoped interface {
+	Applies(r Record) bool
 }
 
 // Verdict names the filter that rejected the record, or nothing when it was accepted.
@@ -31,7 +41,7 @@ type Verdict struct {
 // Accepted reports whether every filter let the record through.
 func (v Verdict) Accepted() bool { return v.Filter == "" }
 
-// Stat counts what one filter saw; a filter never sees a record an earlier one rejected.
+// Stat counts what one filter checked; a filter never sees a record an earlier one rejected.
 type Stat struct {
 	Name     string
 	Checked  int
@@ -56,6 +66,9 @@ func NewChain(filters ...Filter) *Chain {
 // Apply stops at the first rejection.
 func (c *Chain) Apply(ctx context.Context, r Record) (Verdict, error) {
 	for i, f := range c.filters {
+		if scoped, ok := f.(Scoped); ok && !scoped.Applies(r) {
+			continue
+		}
 		reason, err := f.Check(ctx, r)
 		if err != nil {
 			return Verdict{}, fmt.Errorf("filter %s: %w", f.Name(), err)
@@ -74,17 +87,33 @@ func (c *Chain) Stats() []Stat {
 	return append([]Stat(nil), c.stats...)
 }
 
+// The reasons in fixed words: all a quiet filter says, so a reason can be told from any other text.
+const (
+	reasonCutOff  = `finish_reason is not "stop"`
+	reasonEmpty   = "content is empty"
+	reasonTwice   = "content has a member twice"
+	reasonRange   = "content has a number out of range"
+	reasonNotJSON = "content is not a single JSON value"
+	reasonNoFit   = "content does not fit the schema"
+)
+
 // Complete rejects a reply that was cut off or is empty.
-type Complete struct{}
+type Complete struct {
+	// Quiet keeps the reply's own words out of the reason: set for a reply that was written from a document.
+	Quiet bool
+}
 
 func (Complete) Name() string { return "complete" }
 
-func (Complete) Check(_ context.Context, r Record) (string, error) {
+func (f Complete) Check(_ context.Context, r Record) (string, error) {
 	if r.FinishReason != "stop" {
+		if f.Quiet {
+			return reasonCutOff, nil
+		}
 		return fmt.Sprintf("finish_reason is %q, not \"stop\"", r.FinishReason), nil
 	}
 	if strings.TrimSpace(r.Content) == "" {
-		return "content is empty", nil
+		return reasonEmpty, nil
 	}
 	return "", nil
 }
@@ -92,22 +121,51 @@ func (Complete) Check(_ context.Context, r Record) (string, error) {
 // Schema rejects content that is not one JSON value matching the recipe's schema.
 type Schema struct {
 	Spec *schema.Schema
+	// For gives each record its schema where the records do not share one; nil means Spec.
+	For func(index int) *schema.Schema
+	// Quiet is as for Complete: the reason has no member name, value or path of the reply.
+	Quiet bool
 }
 
 func (Schema) Name() string { return "schema" }
 
 func (f Schema) Check(_ context.Context, r Record) (string, error) {
-	value, err := schema.Decode([]byte(r.Content))
+	return matches(f.spec(r.Index), r.Content, f.Quiet), nil
+}
+
+func (f Schema) spec(index int) *schema.Schema {
+	if f.For != nil {
+		return f.For(index)
+	}
+	return f.Spec
+}
+
+// matches returns why the content is not one JSON value that fits the schema, or nothing. A quiet reason is one of a fixed set.
+func matches(spec *schema.Schema, content string, quiet bool) string {
+	value, err := schema.Decode([]byte(content))
 	if err != nil {
 		switch err.(type) {
-		case *schema.DuplicateError, *schema.RangeError, *schema.DepthError:
-			return err.Error(), nil
+		case *schema.DuplicateError:
+			if quiet {
+				return reasonTwice
+			}
+			return err.Error()
+		case *schema.RangeError:
+			if quiet {
+				return reasonRange
+			}
+			return err.Error()
+		case *schema.DepthError:
+			return err.Error()
 		}
 		// Our own wording: the decoder's messages change between Go releases and would change rejects.jsonl.
-		return "content is not a single JSON value", nil
+		return reasonNotJSON
 	}
-	if err := f.Spec.Validate(value); err != nil {
-		return err.Error(), nil
+	if err := spec.Validate(value); err != nil {
+		if quiet {
+			return reasonNoFit
+		}
+		return err.Error()
 	}
-	return "", nil
+	return ""
 }

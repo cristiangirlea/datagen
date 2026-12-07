@@ -11,7 +11,9 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/http/httptrace"
 	"net/url"
+	"sync/atomic"
 	"time"
 
 	"github.com/cristiangirlea/datagen/internal/schema"
@@ -98,6 +100,9 @@ type Client struct {
 	Backoff time.Duration
 	Timeout time.Duration
 	MaxBody int64
+	// HideResponseText keeps the server's own words out of an error: a server can repeat the prompt in them, and a qa prompt holds a document.
+	// Every error of an attempt is then one of a fixed set of messages.
+	HideResponseText bool
 }
 
 // NewClient sends no credentials, follows no redirect and uses no proxy.
@@ -147,19 +152,26 @@ func (c *Client) Complete(ctx context.Context, endpoint string, body []byte) (Re
 func (c *Client) attempt(ctx context.Context, target string, body []byte) (reply Reply, retry bool, err error) {
 	ctx, cancel := context.WithTimeout(ctx, c.Timeout)
 	defer cancel()
+	// Set by the first byte of a response: what fails after it is the response, not the connection.
+	var answered atomic.Bool
+	if c.HideResponseText {
+		ctx = httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{GotFirstResponseByte: func() { answered.Store(true) }})
+	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, target, bytes.NewReader(body))
 	if err != nil {
-		return Reply{}, false, err
+		return Reply{}, false, c.plain(err, false)
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", "application/json")
+	// No connection is kept idle: what a server writes on one, the standard library logs to stderr itself, past every error here.
+	req.Close = c.HideResponseText
 	resp, err := c.HTTP.Do(req)
 	if err != nil {
 		// The URL is already in the caller's message.
 		if urlErr, ok := errors.AsType[*url.Error](err); ok {
 			err = urlErr.Err
 		}
-		return Reply{}, retryable(err), err
+		return Reply{}, retryable(err), c.plain(err, answered.Load())
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
@@ -168,17 +180,50 @@ func (c *Client) attempt(ctx context.Context, target string, body []byte) (reply
 		if resp.StatusCode >= 300 && resp.StatusCode < 400 {
 			return Reply{}, false, fmt.Errorf("HTTP %d: redirects are not followed", resp.StatusCode)
 		}
+		if c.HideResponseText {
+			return Reply{}, retry, fmt.Errorf("HTTP %d", resp.StatusCode)
+		}
 		return Reply{}, retry, fmt.Errorf("HTTP %d: %q", resp.StatusCode, excerpt)
 	}
 	data, err := io.ReadAll(io.LimitReader(resp.Body, c.MaxBody+1))
 	if err != nil {
-		return Reply{}, retryable(err), err
+		return Reply{}, retryable(err), c.plain(err, true)
 	}
 	if int64(len(data)) > c.MaxBody {
 		return Reply{}, false, fmt.Errorf("response is larger than %d bytes", c.MaxBody)
 	}
 	reply, err = readEnvelope(data)
+	// The one envelope error that quotes the response: the path of the member.
+	if _, duplicate := errors.AsType[*schema.DuplicateError](err); duplicate && c.HideResponseText {
+		err = errors.New("response has a member twice")
+	}
 	return reply, false, err
+}
+
+// plain is an error of the round trip as the caller may show it. The transport's own message can quote the response, a header's value or the status line: with HideResponseText it is replaced by one of these.
+func (c *Client) plain(err error, answered bool) error {
+	if !c.HideResponseText {
+		return err
+	}
+	_, certificate := errors.AsType[*tls.CertificateVerificationError](err)
+	_, lookup := errors.AsType[*net.DNSError](err)
+	netErr, isNet := errors.AsType[net.Error](err)
+	_, connection := errors.AsType[*net.OpError](err)
+	switch {
+	case certificate:
+		return errors.New("certificate verification failed")
+	case lookup:
+		return errors.New("lookup failed")
+	case errors.Is(err, context.DeadlineExceeded) || (isNet && netErr.Timeout()):
+		return errors.New("timed out")
+	case errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF):
+		return errors.New("connection closed")
+	case connection:
+		return errors.New("connection failed")
+	case answered:
+		return errors.New("response malformed")
+	}
+	return errors.New("request failed")
 }
 
 var errNotACompletion = errors.New("response is not a chat completion in JSON")

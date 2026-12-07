@@ -835,6 +835,44 @@ func TestLargestReplyIsCachedAndReadBack(t *testing.T) {
 	}
 }
 
+// junction makes name lead to the directory target. No path reaches the shell: mklink runs in the target's parent on two names from this file, and the junction is moved to its place.
+func junction(target, name string) error {
+	const made = "junction-in-the-making"
+	cmd := exec.Command("cmd", "/c", "mklink", "/J", made, filepath.Base(target))
+	cmd.Dir = filepath.Dir(target)
+	if err := cmd.Run(); err != nil {
+		return err
+	}
+	return os.Rename(filepath.Join(cmd.Dir, made), name)
+}
+
+func TestJunctionIsMadeUnderAFolderNamedWithAnAmpersand(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("the junction is the fallback on Windows only")
+	}
+	// The shell ends a command at "&" and fills in "%NAME%": the helper works only while no path reaches it.
+	t.Setenv("DATAGEN_JUNCTION_TEST", "filled in")
+	base := filepath.Join(t.TempDir(), "this & that %DATAGEN_JUNCTION_TEST%")
+	target, name := filepath.Join(base, "target"), filepath.Join(base, "link")
+	if err := os.MkdirAll(target, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(target, "inside.txt"), []byte("reached\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := junction(target, name); err != nil {
+		t.Fatalf("junction: %v", err)
+	}
+	if data, err := os.ReadFile(filepath.Join(name, "inside.txt")); err != nil || string(data) != "reached\n" {
+		t.Errorf("through the junction: %q, %v; want the file of its target", data, err)
+	}
+	// Moved to its place: nothing of the making is left beside the target.
+	entries, err := os.ReadDir(base)
+	if err != nil || len(entries) != 2 {
+		t.Errorf("the folder holds %d entries (%v), want the target and the junction", len(entries), err)
+	}
+}
+
 // plantLink makes name lead to the directory target: a symbolic link, or a junction on Windows without that privilege.
 func plantLink(t *testing.T, target, name string) {
 	t.Helper()
@@ -842,10 +880,8 @@ func plantLink(t *testing.T, target, name string) {
 	if err == nil {
 		return
 	}
-	if runtime.GOOS == "windows" {
-		if exec.Command("cmd", "/c", "mklink", "/J", name, target).Run() == nil {
-			return
-		}
+	if runtime.GOOS == "windows" && junction(target, name) == nil {
+		return
 	}
 	t.Skipf("no link can be created here: %v", err)
 }
@@ -873,7 +909,7 @@ func TestOutputPathThatLeadsElsewhereAfterTheStartIsNotFollowed(t *testing.T) {
 			if swapErr = os.Remove(link); swapErr == nil {
 				swapErr = os.Symlink(elsewhere, link)
 				if swapErr != nil && runtime.GOOS == "windows" {
-					swapErr = exec.Command("cmd", "/c", "mklink", "/J", link, elsewhere).Run()
+					swapErr = junction(elsewhere, link)
 				}
 			}
 		})
@@ -1221,7 +1257,7 @@ func TestWritePhaseReadsEveryReplyFromTheCache(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer store.Close()
-	keys, _, _, err := fetch(context.Background(), rec, store, fastClient(), 1)
+	keys, _, err := fetch(context.Background(), rec, store, fastClient(), 1)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1342,7 +1378,7 @@ func TestRecipeIsRefusedBeforeAnyRequest(t *testing.T) {
 	}{
 		{"an unknown field", swap(`"seed": 0,`, `"seed": 0, "retries": 9,`), `unknown field "retries"`},
 		{"an unknown kind", swap(`"kind": "record"`, `"kind": "poem"`), `unknown kind "poem"`},
-		{"a kind planned for later", swap(`"kind": "record"`, `"kind": "qa"`), "kind qa is not built yet"},
+		{"a kind planned for later", swap(`"kind": "record"`, `"kind": "task"`), "kind task is not built yet"},
 		{"a placeholder without a value", swap(`{"role": "baker"}`, `{"trade": "baker"}`), "input 1 has no value for {{role}}"},
 		{"an unsupported schema keyword", swap(`"minLength":3`, `"minLength":3,"pattern":"^J"`), `schema /properties/title: keyword "pattern" is not supported`},
 		{"an endpoint that is no URL", swap(f.URL+"/v1", "localhost"), "endpoint must be an absolute http or https URL"},

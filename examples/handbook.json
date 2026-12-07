@@ -1,0 +1,25 @@
+{
+  "kind": "qa",
+  "name": "handbook",
+  "endpoint": "http://127.0.0.1:8081/v1",
+  "model": {"id": "generator", "file_sha256": "REPLACE-WITH-THE-SHA256-OF-THE-MODEL-FILE", "family": "family-a"},
+  "sampling": {"temperature": 0.8, "top_p": 0.95, "max_tokens": 256},
+  "seed": 7,
+  "corpus": "handbook.jsonl",
+  "count": 12,
+  "categories": [
+    {"name": "type", "values": [{"value": "a factual question", "weight": 3}, {"value": "a how-to question", "weight": 2}, {"value": "a yes-or-no question", "weight": 1}]},
+    {"name": "persona", "values": [{"value": "a new keeper on the first day", "weight": 2}, {"value": "a visitor planning a trip", "weight": 1}]},
+    {"name": "phrasing", "values": [{"value": "one full sentence", "weight": 2}, {"value": "a few terse words", "weight": 1}]}
+  ],
+  "unanswerable": {"share": 0.25, "documents": 2},
+  "system": "You write questions for a retrieval test over a handbook. Every place and person in it is invented.",
+  "prompt": "Read the document.\n\n{{document}}\n\nWrite {{type}} that {{persona}} would ask, phrased as {{phrasing}}, and that this document answers. Give the answer, and as quote the exact passage of the document that supports it, copied character for character.",
+  "unanswerable_prompt": "Read the documents.\n\n{{document}}\n\nWrite {{type}} that {{persona}} would ask about the same subject, phrased as {{phrasing}}, and that none of these documents answers.",
+  "judge": {
+    "endpoint": "http://127.0.0.1:8081/v1",
+    "model": {"id": "judge", "file_sha256": "REPLACE-WITH-THE-SHA256-OF-THE-MODEL-FILE", "family": "family-b"},
+    "sampling": {"temperature": 0, "max_tokens": 32},
+    "rubric": "An answer that adds a fact the document does not state is not supported."
+  }
+}

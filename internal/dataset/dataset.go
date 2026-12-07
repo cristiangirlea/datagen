@@ -14,6 +14,7 @@ import (
 	"io"
 	"io/fs"
 	"os"
+	"reflect"
 
 	"github.com/cristiangirlea/datagen/internal/rootfile"
 )
@@ -31,14 +32,31 @@ const elsewhere = "; use a new directory, or remove " + DataFile + ", " + Reject
 
 // Manifest holds only what a rerun reproduces: no times, hosts, paths or call counts.
 type Manifest struct {
-	Recipe   RecipeInfo   `json:"recipe"`
-	Endpoint string       `json:"endpoint"`
-	Model    ModelInfo    `json:"model"`
-	Sampling Sampling     `json:"sampling"`
-	Seed     int64        `json:"seed"`
-	Counts   Counts       `json:"counts"`
-	Filters  []FilterStat `json:"filters"`
-	Files    Files        `json:"files"`
+	Recipe   RecipeInfo `json:"recipe"`
+	Endpoint string     `json:"endpoint"`
+	Model    ModelInfo  `json:"model"`
+	Sampling Sampling   `json:"sampling"`
+	Seed     int64      `json:"seed"`
+	// Corpus is there for a qa recipe: other documents are another dataset.
+	Corpus *CorpusInfo `json:"corpus,omitempty"`
+	// Judge is there once the judge pass wrote the directory.
+	Judge   *JudgeInfo   `json:"judge,omitempty"`
+	Counts  Counts       `json:"counts"`
+	Filters []FilterStat `json:"filters"`
+	Files   Files        `json:"files"`
+}
+
+type CorpusInfo struct {
+	SHA256    string `json:"sha256"`
+	Documents int    `json:"documents"`
+}
+
+// JudgeInfo names the judge and the dataset it judged, by the hash of that dataset's manifest.
+type JudgeInfo struct {
+	Endpoint            string    `json:"endpoint"`
+	Model               ModelInfo `json:"model"`
+	Sampling            Sampling  `json:"sampling"`
+	InputManifestSHA256 string    `json:"input_manifest_sha256"`
 }
 
 type RecipeInfo struct {
@@ -50,6 +68,7 @@ type RecipeInfo struct {
 type ModelInfo struct {
 	ID         string `json:"id"`
 	FileSHA256 string `json:"file_sha256"`
+	Family     string `json:"family,omitempty"`
 }
 
 type Sampling struct {
@@ -82,6 +101,18 @@ type FileInfo struct {
 	SHA256 string `json:"sha256"`
 }
 
+// Text is the bytes of manifest.json: the same manifest always gives the same ones, so a rerun and a later pass compare them.
+func (m Manifest) Text() ([]byte, error) {
+	var text bytes.Buffer
+	enc := json.NewEncoder(&text)
+	enc.SetEscapeHTML(false)
+	enc.SetIndent("", "  ")
+	if err := enc.Encode(m); err != nil {
+		return nil, err
+	}
+	return text.Bytes(), nil
+}
+
 // NewFilterStat derives the rate from the counts.
 func NewFilterStat(name string, checked, rejected int) FilterStat {
 	stat := FilterStat{Name: name, Checked: checked, Rejected: rejected}
@@ -98,20 +129,38 @@ type Reject struct {
 	Filter string `json:"filter"`
 	Reason string `json:"reason"`
 	Raw    string `json:"raw"`
+	// JudgeReplies is there for a reject of the judge only: what it replied about each sampled document, in their order.
+	JudgeReplies []string `json:"judge_replies,omitempty"`
+}
+
+// Expect is what the manifest of a dataset already in the directory must say for this run to be its own.
+type Expect struct {
+	// Recipe is the SHA-256 of the recipe being run.
+	Recipe string
+	// Corpus is the SHA-256 of the recipe's corpus file, empty when it has none.
+	Corpus string
+	// Judged is set by the judge pass, whose directory is not a generated one's.
+	Judged bool
+	// Judge is the judge and the input of that pass: a judged dataset of another judge or input is refused before any call, not at the publish.
+	Judge *JudgeInfo
 }
 
 // Dir is the output directory, opened once for the whole run: every later step works in the directory that was checked, whatever the path leads to by then.
 type Dir struct {
 	// Every file operation goes through the root, so none can leave the output directory.
 	root *os.Root
-	// recipe is the SHA-256 of the recipe being run.
-	recipe string
+	want Expect
 	// beforeOpen is nil outside tests: a test changes what is at a name between the look and the open.
 	beforeOpen func()
 }
 
 // Open fails before any model call when the directory cannot take this recipe's dataset: it cannot be written, has no hard links, or holds another dataset or files this tool did not write. Call Close when done.
 func Open(dir, recipeSHA256 string) (*Dir, error) {
+	return OpenFor(dir, Expect{Recipe: recipeSHA256})
+}
+
+// OpenFor is Open for a run that has more to say about its dataset than the recipe's hash.
+func OpenFor(dir string, want Expect) (*Dir, error) {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return nil, err
 	}
@@ -119,7 +168,7 @@ func Open(dir, recipeSHA256 string) (*Dir, error) {
 	if err != nil {
 		return nil, err
 	}
-	d := &Dir{root: root, recipe: recipeSHA256}
+	d := &Dir{root: root, want: want}
 	if _, err = d.manifest(); err == nil {
 		err = rootfile.ProbeLinks(root, "output")
 	}
@@ -171,8 +220,17 @@ func (d *Dir) manifest() ([]byte, error) {
 	if !ok {
 		return nil, fmt.Errorf("the directory holds files this tool did not write: %s is not a datagen manifest%s", ManifestFile, elsewhere)
 	}
-	if m.Recipe.SHA256 != d.recipe {
+	switch {
+	case m.Recipe.SHA256 != d.want.Recipe:
 		return nil, another("is another recipe's")
+	case m.Judge != nil && !d.want.Judged:
+		return nil, another("is a judged dataset's")
+	case m.Judge == nil && d.want.Judged:
+		return nil, another("is a generated dataset's, not a judged one's")
+	case m.Corpus != nil && m.Corpus.SHA256 != d.want.Corpus:
+		return nil, another("is of another corpus")
+	case d.want.Judge != nil && !reflect.DeepEqual(m.Judge, d.want.Judge):
+		return nil, another("is of another judge or of another input")
 	}
 	return text, nil
 }
@@ -208,11 +266,21 @@ func ours(text []byte) (Manifest, bool) {
 	if _, err := dec.Token(); err != io.EOF {
 		return m, false
 	}
-	// What every manifest of this tool has; "record" is the one kind it writes so far.
-	ok := isSHA256(m.Recipe.SHA256) && m.Recipe.Kind == "record" && m.Recipe.Name != "" &&
+	// What every manifest of this tool has.
+	ok := isSHA256(m.Recipe.SHA256) && m.Recipe.Name != "" &&
 		m.Model.ID != "" && m.Endpoint != "" &&
 		isSHA256(m.Files.Data.SHA256) && isSHA256(m.Files.Rejects.SHA256) &&
 		m.Counts.Accepted >= 0 && m.Counts.Rejected >= 0 && m.Counts.Records == m.Counts.Accepted+m.Counts.Rejected
+	// A record dataset has no corpus and no judge; a qa dataset has its corpus, and its judge once judged.
+	switch m.Recipe.Kind {
+	case "record":
+		ok = ok && m.Corpus == nil && m.Judge == nil
+	case "qa":
+		ok = ok && m.Corpus != nil && isSHA256(m.Corpus.SHA256) && m.Corpus.Documents >= 0 && m.Model.Family != "" &&
+			(m.Judge == nil || (m.Judge.Endpoint != "" && m.Judge.Model.ID != "" && m.Judge.Model.Family != "" && isSHA256(m.Judge.InputManifestSHA256)))
+	default:
+		ok = false
+	}
 	return m, ok
 }
 
@@ -296,6 +364,34 @@ func (w *Writer) Reject(r Reject) error {
 	return enc.Encode(r)
 }
 
+// ParseReject reads a line of rejects.jsonl without its newline; ok only when the line is byte for byte what Reject writes for its values.
+func ParseReject(line []byte) (r Reject, ok bool) {
+	if err := json.Unmarshal(line, &r); err != nil {
+		return Reject{}, false
+	}
+	var written bytes.Buffer
+	enc := json.NewEncoder(&written)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(r); err != nil {
+		return Reject{}, false
+	}
+	return r, bytes.Equal(bytes.TrimSuffix(written.Bytes(), []byte("\n")), line)
+}
+
+// Keep writes a line of another dataset's data.jsonl as it is, so a later pass leaves a kept record's bytes alone.
+func (w *Writer) Keep(line []byte) error {
+	if _, err := w.data.buf.Write(line); err != nil {
+		return err
+	}
+	return w.data.buf.WriteByte('\n')
+}
+
+// CarryRejects copies another dataset's rejects.jsonl as it is; a later pass adds its own rejects after them.
+func (w *Writer) CarryRejects(rejects io.Reader) error {
+	_, err := io.Copy(w.rejects.buf, rejects)
+	return err
+}
+
 // Commit puts the files in place by hard links, the manifest first, and replaces nothing: a publish that stops between two of them leaves a directory the same recipe's next run finishes.
 // A name that is taken must hold this very dataset already, and is left as it is.
 func (w *Writer) Commit(ctx context.Context, m Manifest) (err error) {
@@ -309,18 +405,15 @@ func (w *Writer) Commit(ctx context.Context, m Manifest) (err error) {
 	if m.Files.Rejects.SHA256, err = w.rejects.finish(); err != nil {
 		return err
 	}
-	var text bytes.Buffer
-	enc := json.NewEncoder(&text)
-	enc.SetEscapeHTML(false)
-	enc.SetIndent("", "  ")
-	if err := enc.Encode(m); err != nil {
+	text, err := m.Text()
+	if err != nil {
 		return err
 	}
 	manifest, err := w.stage()
 	if err != nil {
 		return err
 	}
-	if _, err := manifest.buf.Write(text.Bytes()); err != nil {
+	if _, err := manifest.buf.Write(text); err != nil {
 		return err
 	}
 	if _, err := manifest.finish(); err != nil {
@@ -331,7 +424,7 @@ func (w *Writer) Commit(ctx context.Context, m Manifest) (err error) {
 	if err != nil {
 		return err
 	}
-	if found != nil && !bytes.Equal(found, text.Bytes()) {
+	if found != nil && !bytes.Equal(found, text) {
 		return another("is not the one this run writes")
 	}
 	// The last point where a cancelled run stops with nothing put in place.
@@ -347,7 +440,7 @@ func (w *Writer) Commit(ctx context.Context, m Manifest) (err error) {
 			if found == nil {
 				return fmt.Errorf("%s: %w", ManifestFile, linkErr)
 			}
-			if !bytes.Equal(found, text.Bytes()) {
+			if !bytes.Equal(found, text) {
 				return another("is not the one this run writes")
 			}
 		}
@@ -358,7 +451,7 @@ func (w *Writer) Commit(ctx context.Context, m Manifest) (err error) {
 	if err := w.place(w.rejects, RejectsFile, m.Files.Rejects.SHA256); err != nil {
 		return err
 	}
-	return w.confirm(text.Bytes())
+	return w.confirm(text)
 }
 
 // confirm reads the manifest once more, after the links: the files in place are this dataset only under the manifest they were linked for.
@@ -413,5 +506,113 @@ func (w *Writer) Abort() {
 	for _, t := range w.staged {
 		t.file.Close()
 		w.dir.root.Remove(t.name)
+	}
+}
+
+// Input is a finished dataset directory that a later pass reads. Both JSONL files stay open from the check on: what is read is the file that was checked, whatever its name leads to by then.
+type Input struct {
+	// Manifest is the directory's own, ManifestText its bytes and ManifestSHA256 their hash.
+	Manifest       Manifest
+	ManifestText   []byte
+	ManifestSHA256 string
+	// Data and Rejects are the two files, each with the SHA-256 its manifest records.
+	Data    *os.File
+	Rejects *os.File
+}
+
+// OpenInput refuses a directory that is not a complete generated dataset of this recipe. Nothing in it is written or created. Call Close when done.
+func OpenInput(dir, recipeSHA256 string) (*Input, error) {
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return nil, err
+	}
+	// Only the open files are kept.
+	defer root.Close()
+	d := &Dir{root: root, want: Expect{Recipe: recipeSHA256}}
+	text, err := d.inputManifest()
+	if err != nil {
+		return nil, err
+	}
+	m, _ := ours(text)
+	sum := sha256.Sum256(text)
+	in := &Input{Manifest: m, ManifestText: text, ManifestSHA256: hex.EncodeToString(sum[:])}
+	if in.Data, err = d.open(DataFile); err == nil {
+		in.Rejects, err = d.open(RejectsFile)
+	}
+	if errors.Is(err, fs.ErrNotExist) {
+		err = errors.New("the dataset is incomplete: run its recipe again to finish it")
+	}
+	if err == nil {
+		err = in.Verify()
+	}
+	if err != nil {
+		in.Close()
+		return nil, err
+	}
+	return in, nil
+}
+
+// inputManifest is the text of the manifest of a generated dataset of the recipe.
+func (d *Dir) inputManifest() ([]byte, error) {
+	file, err := d.open(ManifestFile)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, fmt.Errorf("there is no %s: not a dataset directory", ManifestFile)
+	}
+	if err != nil {
+		return nil, err
+	}
+	defer file.Close()
+	text, err := io.ReadAll(io.LimitReader(file, maxManifestBytes+1))
+	if err != nil {
+		return nil, err
+	}
+	m, ok := ours(text)
+	switch {
+	case !ok:
+		return nil, fmt.Errorf("%s is not a datagen manifest", ManifestFile)
+	case m.Recipe.SHA256 != d.want.Recipe:
+		return nil, errors.New("the dataset is another recipe's: its manifest names another recipe hash")
+	case m.Judge != nil:
+		return nil, errors.New("the dataset is a judged one: judge the generated dataset")
+	}
+	return text, nil
+}
+
+// Checked reads one of the two files from its first byte, whatever was read before. Once it is read to its end, matches is an error unless those very bytes have the SHA-256 the manifest records: a caller that checks what it reads has checked the file the manifest names.
+func (in *Input) Checked(name string) (r io.Reader, matches func() error) {
+	file, want := in.Data, in.Manifest.Files.Data.SHA256
+	if name == RejectsFile {
+		file, want = in.Rejects, in.Manifest.Files.Rejects.SHA256
+	}
+	sum := sha256.New()
+	// By offset: the file's position is left as it is.
+	return io.TeeReader(io.NewSectionReader(file, 0, 1<<62), sum), func() error {
+		if hex.EncodeToString(sum.Sum(nil)) != want {
+			return fmt.Errorf("%s does not match its manifest: the dataset is incomplete or was changed after it was written", name)
+		}
+		return nil
+	}
+}
+
+// Verify reads both files again, from their first byte: an error unless each still has the SHA-256 the manifest records.
+func (in *Input) Verify() error {
+	for _, name := range []string{DataFile, RejectsFile} {
+		r, matches := in.Checked(name)
+		if _, err := io.Copy(io.Discard, r); err != nil {
+			return fmt.Errorf("%s: %w", name, err)
+		}
+		if err := matches(); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// Close releases the two files.
+func (in *Input) Close() {
+	for _, file := range []*os.File{in.Data, in.Rejects} {
+		if file != nil {
+			file.Close()
+		}
 	}
 }
