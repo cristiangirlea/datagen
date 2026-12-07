@@ -3,6 +3,7 @@ package corpus
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -195,11 +196,19 @@ func TestLoadReadsOnlyInsideTheFolder(t *testing.T) {
 	}
 }
 
+// errNetworkPath refuses a junction to a network path: the shell cannot work in one and would make it elsewhere.
+var errNetworkPath = errors.New("no junction to a network path")
+
 // junction makes name lead to the directory target. No path reaches the shell: mklink runs in the target's parent on two names from this file, and the junction is moved to its place.
 func junction(target, name string) error {
 	const made = "junction-in-the-making"
-	cmd := exec.Command("cmd", "/c", "mklink", "/J", made, filepath.Base(target))
-	cmd.Dir = filepath.Dir(target)
+	dir := filepath.Dir(target)
+	if strings.HasPrefix(dir, `\\`) {
+		return errNetworkPath
+	}
+	// /d: no AutoRun command runs first and moves the shell elsewhere.
+	cmd := exec.Command("cmd", "/d", "/c", "mklink", "/J", made, filepath.Base(target))
+	cmd.Dir = dir
 	if err := cmd.Run(); err != nil {
 		return err
 	}
@@ -213,7 +222,11 @@ func TestJunctionIsMadeUnderAFolderNamedWithAnAmpersand(t *testing.T) {
 	// The shell ends a command at "&" and fills in "%NAME%": the helper works only while no path reaches it.
 	t.Setenv("DATAGEN_JUNCTION_TEST", "filled in")
 	base := filepath.Join(t.TempDir(), "this & that %DATAGEN_JUNCTION_TEST%")
-	target, name := filepath.Join(base, "target"), filepath.Join(base, "link")
+	// The link goes to another folder than its target's, as the callers place it.
+	target, name := filepath.Join(base, "there", "target"), filepath.Join(base, "here", "link")
+	if err := os.MkdirAll(filepath.Dir(name), 0o755); err != nil {
+		t.Fatal(err)
+	}
 	write(t, filepath.Join(target, "inside.txt"), "reached\n")
 	if err := junction(target, name); err != nil {
 		t.Fatalf("junction: %v", err)
@@ -222,9 +235,14 @@ func TestJunctionIsMadeUnderAFolderNamedWithAnAmpersand(t *testing.T) {
 		t.Errorf("through the junction: %q, %v; want the file of its target", data, err)
 	}
 	// Moved to its place: nothing of the making is left beside the target.
-	entries, err := os.ReadDir(base)
-	if err != nil || len(entries) != 2 {
-		t.Errorf("the folder holds %d entries (%v), want the target and the junction", len(entries), err)
+	entries, err := os.ReadDir(filepath.Dir(target))
+	if err != nil || len(entries) != 1 {
+		t.Errorf("the target's folder holds %d entries (%v), want the target alone", len(entries), err)
+	}
+	for _, remote := range []string{`\\server\share\folder\target`, "//server/share/folder/target"} {
+		if err := junction(remote, filepath.Join(base, "here", "remote")); !errors.Is(err, errNetworkPath) {
+			t.Errorf("junction(%q) = %v, want the refusal of a network path", remote, err)
+		}
 	}
 }
 
