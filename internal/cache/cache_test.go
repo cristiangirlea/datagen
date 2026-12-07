@@ -554,6 +554,61 @@ func TestWhatIsOpenedIsCheckedNotOnlyWhatWasLookedAt(t *testing.T) {
 	}
 }
 
+// errNetworkPath refuses a junction to a network path: the shell cannot work in one and would make it elsewhere.
+var errNetworkPath = errors.New("no junction to a network path")
+
+// junction makes name lead to the directory target. No path reaches the shell: mklink runs in the target's parent on two names from this file, and the junction is moved to its place.
+func junction(target, name string) error {
+	const made = "junction-in-the-making"
+	dir := filepath.Dir(target)
+	if strings.HasPrefix(dir, `\\`) {
+		return errNetworkPath
+	}
+	// /d: no AutoRun command runs first and moves the shell elsewhere.
+	cmd := exec.Command("cmd", "/d", "/c", "mklink", "/J", made, filepath.Base(target))
+	cmd.Dir = dir
+	if err := cmd.Run(); err != nil {
+		return err
+	}
+	return os.Rename(filepath.Join(cmd.Dir, made), name)
+}
+
+func TestJunctionIsMadeUnderAFolderNamedWithAnAmpersand(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("the junction is the fallback on Windows only")
+	}
+	// The shell ends a command at "&" and fills in "%NAME%": the helper works only while no path reaches it.
+	t.Setenv("DATAGEN_JUNCTION_TEST", "filled in")
+	base := filepath.Join(t.TempDir(), "this & that %DATAGEN_JUNCTION_TEST%")
+	// The link goes to another folder than its target's, as the callers place it.
+	target, name := filepath.Join(base, "there", "target"), filepath.Join(base, "here", "link")
+	if err := os.MkdirAll(filepath.Dir(name), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(target, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(target, "inside.txt"), []byte("reached\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := junction(target, name); err != nil {
+		t.Fatalf("junction: %v", err)
+	}
+	if data, err := os.ReadFile(filepath.Join(name, "inside.txt")); err != nil || string(data) != "reached\n" {
+		t.Errorf("through the junction: %q, %v; want the file of its target", data, err)
+	}
+	// Moved to its place: nothing of the making is left beside the target.
+	entries, err := os.ReadDir(filepath.Dir(target))
+	if err != nil || len(entries) != 1 {
+		t.Errorf("the target's folder holds %d entries (%v), want the target alone", len(entries), err)
+	}
+	for _, remote := range []string{`\\server\share\folder\target`, "//server/share/folder/target"} {
+		if err := junction(remote, filepath.Join(base, "here", "remote")); !errors.Is(err, errNetworkPath) {
+			t.Errorf("junction(%q) = %v, want the refusal of a network path", remote, err)
+		}
+	}
+}
+
 // plantLink makes name lead to the directory target: a symbolic link, or a junction on Windows without that privilege.
 func plantLink(t *testing.T, target, name string) {
 	t.Helper()
@@ -562,7 +617,7 @@ func plantLink(t *testing.T, target, name string) {
 		return
 	}
 	if runtime.GOOS == "windows" {
-		if exec.Command("cmd", "/c", "mklink", "/J", name, target).Run() == nil {
+		if junction(target, name) == nil {
 			return
 		}
 	}
