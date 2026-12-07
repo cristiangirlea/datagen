@@ -24,5 +24,13 @@ All notable changes to this project are documented in this file. The format foll
   its answer supported by its document, and an unanswerable one when no sampled document
   answers it, and writes a new dataset directory whose manifest records both models. The judge
   is set in the recipe's `judge` member or with the `--judge-*` flags.
+- Bridge signals on `qa` records: a `qa` recipe with a `bridge` member (the bridge's endpoint)
+  records, for each accepted record, the rerank score of its answer against its document and the
+  highest similarity of its question to an earlier accepted question, with that question's index.
+  The numbers are recorded only; nothing is rejected on them yet. The bridge token is read from
+  `DATAGEN_BRIDGE_TOKEN`, is sent only to that endpoint (plain `http` only to this machine) and
+  is never written to a dataset or the cache. Bridge results are cached like model calls, and
+  `datagen judge` carries the numbers through. Recipes without the member write the same bytes
+  as before.
 
 [Unreleased]: https://github.com/cristiangirlea/datagen/commits/main

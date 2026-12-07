@@ -32,7 +32,7 @@ matters more than the last bit of quality, and the filters below decide what is 
 | With | Contract |
 |---|---|
 | Model | OpenAI-compatible `POST /v1/chat/completions` with `response_format` set to a JSON Schema. `llama-server` turns the schema into a grammar, so output that does not match it cannot be sampled. Any endpoint works: the local one first, a hosted one later. |
-| Bridge | `POST /v1/jobs {"task": "embed" \| "rerank" \| "redact", "input": ...}`, then poll `GET /v1/jobs/{id}`. |
+| Bridge | `POST /v1/jobs {"task": "embed" \| "rerank" \| "redact", "input": ...}`, then poll `GET /v1/jobs/{id}`; `POST /v1/jobs/{id}/cancel` when a run stops. Every route takes a Bearer token, from `DATAGEN_BRIDGE_TOKEN` (at least 32 characters), sent only to the recipe's endpoint (plain `http` only to a loopback address). `embed` vectors are 384-dimensional and unit length. |
 | Consumers | A dataset directory: `data.jsonl` (accepted records), `rejects.jsonl` (each rejected record with the filter and reason), `manifest.json` (recipe hash, model id and file hash, sampling parameters, seed, counts, acceptance rate per filter, and the SHA-256 of the other two files: a dataset is complete when they match). |
 
 ## The pipeline
@@ -144,10 +144,17 @@ recipe ─► source ─► sample (seeded) ─► generate (schema-constrained)
   supported by its document, an unanswerable one when none of its sampled documents answers it;
   a reply that is cut off or does not fit its schema rejects the record. Rejects and per-filter
   counts are in `rejects.jsonl` and the manifest, the judge's beside generation's.
-- Still open: the bridge signals (the `rerank` score for grounding, dedup by `embed`
-  similarity), which need a bridge client; the 50 hand labels and the thresholds calibrated on
-  them, with precision and recall written here; the real generation and judging rates; a run
-  of both passes against the local models.
+- Delivered since: the bridge signals, recorded and not acted on. A `qa` recipe with a `bridge`
+  member records on each accepted record the `rerank` score of its answer against its document
+  (answerable records) and the highest `embed` similarity of its question to an earlier accepted
+  question, with that record's index; the manifest names the bridge endpoint and both model
+  names. Bridge results are cached under endpoint, task and exact input, and the judge pass
+  carries the numbers through. Tested against a scripted fake bridge, not yet the real one.
+- Still open: the 50 hand labels and the thresholds calibrated on them (a rerank cut-off for
+  grounding, a similarity cut-off for dedup), with precision and recall written here; the real
+  generation and judging rates; a run of both passes against the local models and the real
+  bridge. A document over 8192 characters stops a bridge run, since `rerank` takes no longer
+  text; whether to score against a part of it is open.
 
 ### [ ] P3: the consumers
 - Bridge: a retrieval eval (recall@k for `embed`, then `embed` + `rerank`) built from P2 output.
