@@ -1,0 +1,31 @@
+{
+  "kind": "record",
+  "name": "postings",
+  "endpoint": "http://127.0.0.1:8081/v1",
+  "model": {"id": "gpt-oss-20b", "file_sha256": "REPLACE-WITH-THE-SHA256-OF-THE-MODEL-FILE"},
+  "sampling": {"temperature": 0.8, "top_p": 0.95, "max_tokens": 512},
+  "seed": 42,
+  "system": "You write synthetic job postings for software tests. Every company, person and address is invented and must look invented.",
+  "prompt": "Write a job posting for a {{role}} in {{city}}. Name the employer \"Example {{trade}} Ltd\".",
+  "inputs": [
+    {"role": "welder", "city": "Northbridge", "trade": "Fabrication"},
+    {"role": "pastry chef", "city": "Eastmere", "trade": "Bakery"},
+    {"role": "payroll clerk", "city": "Westhaven", "trade": "Accounts"}
+  ],
+  "per_input": 2,
+  "schema": {
+    "type": "object",
+    "properties": {
+      "title": {"type": "string", "minLength": 3, "maxLength": 80},
+      "employer": {"type": "string", "minLength": 3},
+      "city": {"type": "string", "minLength": 2},
+      "contract": {"enum": ["full-time", "part-time", "temporary"]},
+      "salary_min": {"type": "integer", "minimum": 0},
+      "salary_max": {"type": "integer", "minimum": 0},
+      "skills": {"type": "array", "items": {"type": "string", "minLength": 2}, "minItems": 1, "maxItems": 6},
+      "description": {"type": "string", "minLength": 40}
+    },
+    "required": ["title", "employer", "city", "contract", "salary_min", "salary_max", "skills", "description"],
+    "additionalProperties": false
+  }
+}

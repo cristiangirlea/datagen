@@ -2,7 +2,8 @@
 
 Synthetic data for evals and test fixtures, generated with a local model: question/answer sets
 for retrieval evals, agent tasks for `hrn-evals`, and structured records (invoices, job postings)
-for application tests. **Nothing is built yet:** the repository is a plan.
+for application tests. **Built so far:** the runner for `record` recipes (schema-constrained
+model calls, the content-hash cache, the dataset directory); `PLAN.md` says what is next.
 
 `PLAN.md` is the work queue and holds every decision with its reason (language, model, storage,
 filters, contracts). A session reads it first, takes the first unchecked phase whose
@@ -13,15 +14,22 @@ and its reason.
 | Path | Holds |
 |---|---|
 | `PLAN.md` | Work queue (phases P0-P4), boundaries, contracts, filters, decisions. |
-| `README.md` | What the repository is for, in a paragraph. |
-| `out/`, `.cache/` | Ignored: generated datasets and the model-call cache (planned, see `PLAN.md`). |
+| `README.md` | What the repository is for, and how to run a recipe. |
+| `cmd/datagen/` | The command: `datagen run <recipe.json> -o <dir> [--parallel N] [--cache DIR]`. |
+| `internal/` | `recipe` (parse, validate), `schema` (the JSON Schema subset), `model` (the chat call), `cache`, `filter` (the chain), `dataset` (the three files, written once), `rootfile` (the checked open and the hard-link probe both use), `runner` (ties them together). |
+| `examples/` | Recipes the README refers to; invented content only. |
+| `.github/workflows/ci.yml` | CI on the owner's runner. `.claude/skills/check/` runs the same commands. |
+| `out/`, `.cache/` | Ignored: generated datasets and the model-call cache. |
 
 ## Checks
 
-There is no code and no CI yet. Until P1 the full local checks are `git diff --check
-origin/main...HEAD` and `.claude/settings.json` parsing (`node -e "JSON.parse(...)"`). The PR
-that adds the Go module (P1) also adds a workflow on `vars.CI_RUNNER` running `go vet ./...` and
-`go test ./...`, a `.claude/skills/check/SKILL.md` that runs the same, and lists them here.
+The full local checks are what CI runs (`/check` runs them), from the repository root:
+`gofmt -l .` (must print nothing), `go vet ./...`, `go build ./...`, `go test -count=1 ./...`.
+Tests use a fake model server (`net/http/httptest`): no GPU, no network beyond loopback.
+`.github/workflows/ci.yml` runs them on `vars.CI_RUNNER` for pull requests and pushes to `main`,
+and skips a change that touches only top-level `*.md` or `docs/**.md`. For such a change, and
+for `.claude/settings.json`, run `git diff --check origin/main...HEAD` and parse the settings
+(`node -e "JSON.parse(...)"`) by hand.
 
 ## Repository rules
 
@@ -36,8 +44,8 @@ that adds the Go module (P1) also adds a workflow on `vars.CI_RUNNER` running `g
 - **Generated data is regenerated, never edited by hand.** A dataset directory (`data.jsonl`,
   `rejects.jsonl`, `manifest.json`) is the output of a recipe, seed and model; its manifest
   records their hashes and the counts. To fix a record, change the recipe or a filter and rerun
-  (the cache makes reruns cheap). Hand-edits break reproducibility and the manifest. The
-  exception is the hand-labelled calibration set (P0/P2), which is written by hand on purpose.
+  into a new directory (the cache makes reruns cheap). Hand-edits break reproducibility and the
+  manifest. The exception is the hand-labelled calibration set (P0/P2), written by hand on purpose.
 - Generated output goes to `out/` (ignored) unless a phase says to commit it. Model files
   (`*.gguf`) are never committed.
 - Thresholds (grounding, dedup, judge) come from the hand labels, never guessed; record the

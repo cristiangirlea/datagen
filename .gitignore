@@ -1,5 +1,7 @@
 .cache/
 out/
+/datagen
+/datagen.exe
 *.gguf
 .env
 CLAUDE.local.md

@@ -33,7 +33,7 @@ matters more than the last bit of quality, and the filters below decide what is 
 |---|---|
 | Model | OpenAI-compatible `POST /v1/chat/completions` with `response_format` set to a JSON Schema. `llama-server` turns the schema into a grammar, so output that does not match it cannot be sampled. Any endpoint works: the local one first, a hosted one later. |
 | Bridge | `POST /v1/jobs {"task": "embed" \| "rerank" \| "redact", "input": ...}`, then poll `GET /v1/jobs/{id}`. |
-| Consumers | A dataset directory: `data.jsonl` (accepted records), `rejects.jsonl` (each rejected record with the filter and reason), `manifest.json` (recipe hash, model id and file hash, sampling parameters, seed, counts, acceptance rate per filter). |
+| Consumers | A dataset directory: `data.jsonl` (accepted records), `rejects.jsonl` (each rejected record with the filter and reason), `manifest.json` (recipe hash, model id and file hash, sampling parameters, seed, counts, acceptance rate per filter, and the SHA-256 of the other two files: a dataset is complete when they match). |
 
 ## The pipeline
 
@@ -106,6 +106,21 @@ recipe ─► source ─► sample (seeded) ─► generate (schema-constrained)
 - **Done when:** a second run of the same recipe makes zero model calls and writes a
   byte-identical `data.jsonl`, and a run killed halfway finishes on restart without regenerating
   what was done.
+- Delivered so far (the skeleton without the `qa` kind): `datagen run` with `--parallel` and
+  `--cache`; recipe kind `record`; schema-constrained calls with the P0 client rules; the
+  content-addressed cache; the dataset directory with its manifest; two filters, `complete` (a
+  reply cut off at `max_tokens`, or empty) and `schema` (the reply checked against the recipe's
+  schema again). A dataset directory is written once ("versioned by directory", as decided
+  above): each file is put in place by a hard link and nothing is replaced. A rerun of the same
+  recipe verifies the dataset that is there and finishes a publish that stopped; a changed
+  recipe needs a new directory, or the three files removed. The output and the cache directory
+  need a filesystem with hard links. What the tests show, against a fake model server and not
+  yet a real model: a second run of the same recipe makes zero requests and leaves `data.jsonl`,
+  `rejects.jsonl` and `manifest.json` as they are, and into another directory writes the same
+  bytes; a run whose server fails halfway, and a process killed after part of its replies were
+  cached, both finish on the next run and request only the seeds that were not answered before.
+- Still open: recipe kind `qa`, single-turn; then the "done when" and the real generation rate
+  (P0 leaves it to P1) observed against the local model.
 
 ### [ ] P2: the filters
 - Grounded, dedup and judge, with `rejects.jsonl` and per-filter counts in the manifest.
