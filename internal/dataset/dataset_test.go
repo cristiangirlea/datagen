@@ -1195,3 +1195,26 @@ func TestWritersOfDifferentDatasetsAtTheSameMomentLeaveTheWinnersWhole(t *testin
 		}
 	}
 }
+
+func TestCommitLooksAtTheFinalManifestBytesFirst(t *testing.T) {
+	dir := t.TempDir()
+	w := writer(t, opened(t, dir), `{"new":1}`)
+	var seen []byte
+	w.CheckManifest = func(text []byte) error {
+		seen = text
+		return errors.New("the manifest holds a text it must not")
+	}
+	m := sampleManifest()
+	err := w.Commit(context.Background(), m)
+	if err == nil || err.Error() != "the manifest holds a text it must not" {
+		t.Fatalf("error %v", err)
+	}
+	// What it saw is what would have been written, hashes of the files and all; nothing is in place.
+	if !strings.Contains(string(seen), `"sha256": "`+newSHA+`"`) {
+		t.Errorf("the manifest it saw lacks the hash of the data: %s", seen)
+	}
+	entries, _ := os.ReadDir(dir)
+	for _, e := range entries {
+		t.Errorf("%s was left in the directory", e.Name())
+	}
+}

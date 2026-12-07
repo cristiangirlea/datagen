@@ -107,6 +107,10 @@ func runRecipe(ctx context.Context, args []string, stdout, stderr io.Writer) int
 	}
 	fmt.Fprintf(stdout, "%d records, %d accepted, %d rejected, %d model calls, %d cache hits\n",
 		summary.Records, summary.Accepted, summary.Rejected, summary.Calls, summary.CacheHits)
+	// A second line only for a recipe that used its bridge.
+	if summary.BridgeCalls+summary.BridgeCacheHits > 0 {
+		fmt.Fprintf(stdout, "%d bridge calls, %d cache hits\n", summary.BridgeCalls, summary.BridgeCacheHits)
+	}
 	return 0
 }
 

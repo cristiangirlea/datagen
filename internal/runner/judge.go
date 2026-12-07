@@ -3,6 +3,7 @@ package runner
 import (
 	"bufio"
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/json"
@@ -73,7 +74,9 @@ type judged struct {
 	sum        [sha256.Size]byte
 	index      int
 	answerable bool
-	keys       []string
+	// Which of the bridge's numbers the line carries: the manifest names a model for a task exactly when some line has its number.
+	reranked, nearest bool
+	keys              []string
 }
 
 // Judge writes into Out the records of In that a second model agrees with, once, like Run: the same pass again verifies what is there.
@@ -230,7 +233,16 @@ func (p *pass) requests(line []byte) (index int, sample recipe.Sample, requests 
 	if sample.Answerable && (reply.Answer == "" || reply.Quote == "") {
 		return 0, recipe.Sample{}, nil, errNotThisRecipes
 	}
-	if !bytes.Equal(qaRecord(index, sample, reply).Line(), line) {
+	record := qaRecord(index, sample, reply)
+	if p.rec.Bridge != nil {
+		// A recipe with a bridge writes the rerank score of every answerable record and of no other; a recipe without one writes no number, so a line that has one fails the comparison below.
+		signals, err := qa.ParseSignals(line)
+		if err != nil || sample.Answerable != (signals.Rerank != nil) {
+			return 0, recipe.Sample{}, nil, errNotThisRecipes
+		}
+		record.Signals = signals
+	}
+	if !bytes.Equal(record.Line(), line) {
 		return 0, recipe.Sample{}, nil, errNotThisRecipes
 	}
 	request := func(task, schema, user string) model.Request {
@@ -301,6 +313,15 @@ func (p *pass) scan() ([]judged, error) {
 	}
 	// The manifest a run writes is decided by the recipe, its corpus and the two files: the input's is those very bytes, not only values that read alike.
 	written := described(p.rec)
+	if p.rec.Bridge != nil {
+		// The bridge names its models itself: the manifest has them, for a task exactly when some record carries its number.
+		reranked, nearest := slices.ContainsFunc(records, func(r judged) bool { return r.reranked }), slices.ContainsFunc(records, func(r judged) bool { return r.nearest })
+		found := p.in.Manifest.Bridge
+		if found == nil || found.Endpoint != p.rec.Bridge.Endpoint || (found.RerankModel != "") != reranked || (found.EmbedModel != "") != nearest {
+			return nil, fmt.Errorf("input directory: %s: its bridge member is not what the recipe and %s give", dataset.ManifestFile, dataset.DataFile)
+		}
+		written.Bridge = found
+	}
 	written.Counts = dataset.Counts{Records: p.rec.Records(), Accepted: len(records), Rejected: rejected}
 	written.Filters = filters
 	// Both files were read to their end above, and have these hashes.
@@ -347,6 +368,11 @@ func (p *pass) scanData() ([]judged, error) {
 			return nil, refused(fmt.Errorf("does not pass the %s filter: %s", verdict.Filter, verdict.Reason))
 		}
 		record := judged{offset: offset, length: len(line), sum: sha256.Sum256(line), index: index, answerable: sample.Answerable}
+		if p.rec.Bridge != nil {
+			if record.reranked, record.nearest, err = p.checkSignals(line, records); err != nil {
+				return nil, refused(err)
+			}
+		}
 		for _, request := range requests {
 			_, key, err := keyed(p.judge.Endpoint, p.judge.Model.FileSHA256, request)
 			if err != nil {
@@ -361,6 +387,23 @@ func (p *pass) scanData() ([]judged, error) {
 		return nil, fmt.Errorf("input directory: %w", err)
 	}
 	return records, nil
+}
+
+// checkSignals holds the similarity of a line to what a run writes: the first accepted record has none, every later one names an earlier accepted record.
+func (p *pass) checkSignals(line []byte, earlier []judged) (reranked, nearest bool, err error) {
+	signals, err := qa.ParseSignals(line)
+	if err != nil {
+		return false, false, errNotThisRecipes
+	}
+	if n := signals.Nearest; n != nil {
+		_, found := slices.BinarySearchFunc(earlier, n.Index, func(r judged, index int) int { return cmp.Compare(r.index, index) })
+		if !found {
+			return false, false, fmt.Errorf("names record %d as its nearest question, which is not an earlier record of the file", n.Index)
+		}
+	} else if len(earlier) > 0 {
+		return false, false, errors.New("has no nearest question, though an earlier record is there")
+	}
+	return signals.Rerank != nil, signals.Nearest != nil, nil
 }
 
 // scanRejects reads rejects.jsonl: every line a reject as the tool writes it, in record order, of a record that is not in data.jsonl, by a filter that can have rejected it.

@@ -792,3 +792,51 @@ func TestQARecipeMustBeTheFileOfItsFolder(t *testing.T) {
 		}
 	}
 }
+
+// withBridge is the base recipe with a bridge member.
+func withBridge(t *testing.T, member string) string {
+	t.Helper()
+	return swap(t, qaBase, `"seed": 42,`, `"seed": 42, "bridge": `+member+`,`)
+}
+
+func TestBridgeMember(t *testing.T) {
+	r := qaRecipe(t, withBridge(t, `{"endpoint": "https://bridge.example.invalid:8443/v1/"}`), 5)
+	if r.Bridge == nil || r.Bridge.Endpoint != "https://bridge.example.invalid:8443/v1" {
+		t.Fatalf("bridge = %+v, want the endpoint without its last slash", r.Bridge)
+	}
+	// Another recipe, so another dataset: the hash is of the file's bytes.
+	plain := qaRecipe(t, qaBase, 5)
+	other := qaRecipe(t, withBridge(t, `{"endpoint": "https://bridge.example.invalid:8443/v2"}`), 5)
+	if r.Hash == plain.Hash || r.Hash == other.Hash || plain.Bridge != nil {
+		t.Errorf("hashes %s, %s, %s; the member must change the hash and be absent from a recipe without it", r.Hash, plain.Hash, other.Hash)
+	}
+	// A null is no member: the recipe runs without a bridge.
+	if null := qaRecipe(t, withBridge(t, `null`), 5); null.Bridge != nil {
+		t.Errorf("bridge = %+v for null", null.Bridge)
+	}
+}
+
+func TestBridgeMemberIsRefused(t *testing.T) {
+	for _, tc := range []struct{ name, member, want string }{
+		{"no endpoint", `{}`, "bridge.endpoint is missing"},
+		{"credentials", `{"endpoint": "http://user:secret@127.0.0.1:8090/v1"}`, "bridge.endpoint must not carry credentials, a query or a fragment"},
+		{"a query", `{"endpoint": "http://127.0.0.1:8090/v1?token=abc"}`, "bridge.endpoint must not carry credentials, a query or a fragment"},
+		{"a fragment", `{"endpoint": "http://127.0.0.1:8090/v1#x"}`, "bridge.endpoint must not carry credentials, a query or a fragment"},
+		{"no base path", `{"endpoint": "http://127.0.0.1:8090"}`, "bridge.endpoint must include the API base path"},
+		{"another scheme", `{"endpoint": "ftp://127.0.0.1:8090/v1"}`, "bridge.endpoint must be an absolute http or https URL"},
+		{"a token", `{"endpoint": "http://127.0.0.1:8090/v1", "token": "abc"}`, `unknown field "token"`},
+		{"a member in capitals", `{"Endpoint": "http://127.0.0.1:8090/v1"}`, `unknown field "Endpoint"`},
+		{"an endpoint twice", `{"endpoint": "http://127.0.0.1:8090/v1", "endpoint": "http://127.0.0.1:8091/v1"}`, "$.bridge.endpoint: duplicate member"},
+		{"a text", `"http://127.0.0.1:8090/v1"`, "cannot unmarshal string"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := Parse([]byte(withBridge(t, tc.member)))
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Errorf("err = %v, want it to contain %q", err, tc.want)
+			}
+			if err != nil && strings.Contains(err.Error(), "secret") {
+				t.Errorf("the error repeats the credentials: %v", err)
+			}
+		})
+	}
+}

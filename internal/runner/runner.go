@@ -8,6 +8,7 @@ import (
 	"sync"
 	"sync/atomic"
 
+	"github.com/cristiangirlea/datagen/internal/bridge"
 	"github.com/cristiangirlea/datagen/internal/cache"
 	"github.com/cristiangirlea/datagen/internal/dataset"
 	"github.com/cristiangirlea/datagen/internal/filter"
@@ -24,6 +25,8 @@ type Options struct {
 	Cache    string
 	Parallel int
 	Client   *model.Client
+	// BridgeTiming is nil for the default waits; a test shortens them.
+	BridgeTiming *bridge.Timing
 }
 
 // Summary is what the command prints; unlike the manifest it differs between a first run and a rerun.
@@ -33,6 +36,9 @@ type Summary struct {
 	Rejected  int
 	Calls     int
 	CacheHits int
+	// The jobs sent to the bridge and the results the cache had: both zero without a bridge member.
+	BridgeCalls     int
+	BridgeCacheHits int
 }
 
 // Run writes the dataset into Out once: a dataset that is there is never replaced, and a rerun of its recipe verifies it or finishes its publish.
@@ -43,6 +49,17 @@ func Run(ctx context.Context, opt Options) (Summary, error) {
 	rec, err := recipe.Load(opt.Recipe)
 	if err != nil {
 		return Summary{}, err
+	}
+	// The token is read and checked first: a run that cannot reach its bridge makes no model call either.
+	// So is every document a record may be scored against: one beyond the bridge's limit is known before the first call.
+	var client *bridge.Client
+	if rec.Bridge != nil {
+		if client, err = bridgeClient(rec.Bridge.Endpoint, opt.BridgeTiming); err != nil {
+			return Summary{}, err
+		}
+		if err := checkDocuments(ctx, rec); err != nil {
+			return Summary{}, err
+		}
 	}
 	// Both directories are tried before the first call: no model time is spent on a run that cannot be saved.
 	// The output directory stays open from here to the publish: the path is not followed a second time.
@@ -64,12 +81,51 @@ func Run(ctx context.Context, opt Options) (Summary, error) {
 	if err != nil {
 		return Summary{}, err
 	}
-	summary, err := write(ctx, rec, store, keys, out)
+	var stage *signalStage
+	var bridgeCount tally
+	if client != nil {
+		stage = &signalStage{rec: rec, client: client, store: store, keys: keys, parallel: opt.Parallel, count: &bridgeCount}
+	}
+	var summary Summary
+	if stage != nil {
+		summary, err = writeSignals(ctx, rec, store, keys, out, stage)
+	} else {
+		summary, err = write(ctx, rec, store, keys, out)
+	}
 	if err != nil {
 		return Summary{}, err
 	}
 	summary.Calls, summary.CacheHits = int(count.calls.Load()), int(count.hits.Load())
+	summary.BridgeCalls, summary.BridgeCacheHits = int(bridgeCount.calls.Load()), int(bridgeCount.hits.Load())
 	return summary, nil
+}
+
+// checkDocuments refuses a recipe that samples, for an answerable record, a document the bridge cannot take.
+func checkDocuments(ctx context.Context, rec *recipe.Recipe) error {
+	for i := range rec.Records() {
+		if ctx.Err() != nil {
+			return errInterruptedEarly
+		}
+		if sample := rec.Sample(i); sample.Answerable {
+			if err := bridge.CheckText(sample.Documents[0].Text, true); err != nil {
+				return fmt.Errorf("record %d: rerank: document %q %w", i, sample.Documents[0].ID, err)
+			}
+		}
+	}
+	return nil
+}
+
+// bridgeClient reads the token from the environment, the only place it comes from.
+func bridgeClient(endpoint string, timing *bridge.Timing) (*bridge.Client, error) {
+	token, err := bridge.TokenFromEnv()
+	if err != nil {
+		return nil, err
+	}
+	t := bridge.DefaultTiming()
+	if timing != nil {
+		t = *timing
+	}
+	return bridge.New(endpoint, token, t)
 }
 
 // clientFor is the client of a run. One whose prompts hold documents keeps the server's words out of its errors.
@@ -232,19 +288,27 @@ func qaRecord(i int, sample recipe.Sample, reply qa.Reply) qa.Record {
 	return record
 }
 
+// chainFor is the filters of a recipe, in order.
+func chainFor(rec *recipe.Recipe) *filter.Chain {
+	if rec.Kind != "qa" {
+		return filter.NewChain(filter.Complete{}, filter.Schema{Spec: rec.CompiledSchema()})
+	}
+	perRecord := func(i int) *schema.Schema {
+		_, compiled := rec.ReplySchema(i)
+		return compiled
+	}
+	// Quiet: a reason goes to rejects.jsonl beside the raw reply, and names nothing the reply says.
+	return filter.NewChain(filter.Complete{Quiet: true}, filter.Schema{For: perRecord, Quiet: true}, filter.Grounded{}, filter.NewDuplicate())
+}
+
 // Filters run here on every run, over cached and fresh replies alike, in record order.
 // Each reply is read back from the cache, one at a time.
 func write(ctx context.Context, rec *recipe.Recipe, store *cache.Cache, keys []string, out *dataset.Dir) (Summary, error) {
-	isQA := rec.Kind == "qa"
-	chain := filter.NewChain(filter.Complete{}, filter.Schema{Spec: rec.CompiledSchema()})
-	if isQA {
-		perRecord := func(i int) *schema.Schema {
-			_, compiled := rec.ReplySchema(i)
-			return compiled
-		}
-		// Quiet: a reason goes to rejects.jsonl beside the raw reply, and names nothing the reply says.
-		chain = filter.NewChain(filter.Complete{Quiet: true}, filter.Schema{For: perRecord, Quiet: true}, filter.Grounded{}, filter.NewDuplicate())
+	if rec.Bridge != nil {
+		return Summary{}, errors.New("a recipe with a bridge member is written with its signals")
 	}
+	isQA := rec.Kind == "qa"
+	chain := chainFor(rec)
 	w, err := out.Create()
 	if err != nil {
 		return Summary{}, fmt.Errorf("output directory: %w", err)

@@ -55,6 +55,23 @@ type Choice struct {
 	Value string
 }
 
+// Nearest is the earlier accepted question that a record's question is most like.
+type Nearest struct {
+	// Index is that record's index.
+	Index int
+	// Similarity is the dot product of the two unit vectors the bridge returned: their cosine.
+	Similarity float64
+}
+
+// Signals are the numbers the bridge gave a record; they are recorded and nothing is rejected on them.
+// A recipe without a bridge member has none, and its lines have no member for them.
+type Signals struct {
+	// Rerank is the score of the answer against its document: answerable records only.
+	Rerank *float64
+	// Nearest is there from the second accepted record on.
+	Nearest *Nearest
+}
+
 // Record is one line of a qa dataset's data.jsonl. The document ids are the ones the tool sampled, never the model's.
 type Record struct {
 	Index       int
@@ -62,6 +79,7 @@ type Record struct {
 	DocumentIDs []string
 	Categories  []Choice
 	Reply       Reply
+	Signals     Signals
 }
 
 // Line is the record as JSON on one line, without the newline: the same record always gives the same bytes.
@@ -104,6 +122,16 @@ func (r Record) Line() []byte {
 		b.WriteString(`,"quote":`)
 		value(r.Reply.Quote)
 	}
+	if r.Signals.Rerank != nil {
+		b.WriteString(`,"rerank_score":`)
+		value(*r.Signals.Rerank)
+	}
+	if n := r.Signals.Nearest; n != nil {
+		b.WriteString(`,"nearest_similarity":`)
+		value(n.Similarity)
+		b.WriteString(`,"nearest_index":`)
+		value(n.Index)
+	}
 	b.WriteByte('}')
 	return b.Bytes()
 }
@@ -118,4 +146,24 @@ func ParseLine(line []byte) (index int, reply Reply, err error) {
 		return 0, Reply{}, errors.New("not a qa record")
 	}
 	return *found.Index, found.Reply, nil
+}
+
+// ParseSignals reads the members of a line that the bridge's numbers are written in. The caller compares the line with the one it writes for them, which also holds the numbers to the form the tool writes.
+func ParseSignals(line []byte) (Signals, error) {
+	var found struct {
+		Rerank     *float64 `json:"rerank_score"`
+		Similarity *float64 `json:"nearest_similarity"`
+		Index      *int     `json:"nearest_index"`
+	}
+	if err := json.Unmarshal(line, &found); err != nil {
+		return Signals{}, errors.New("not a qa record")
+	}
+	s := Signals{Rerank: found.Rerank}
+	switch {
+	case found.Similarity != nil && found.Index != nil:
+		s.Nearest = &Nearest{Index: *found.Index, Similarity: *found.Similarity}
+	case found.Similarity != nil || found.Index != nil:
+		return Signals{}, errors.New("a nearest question needs both its index and its similarity")
+	}
+	return s, nil
 }

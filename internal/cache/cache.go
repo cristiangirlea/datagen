@@ -130,21 +130,30 @@ func (c *Cache) Get(key string) (Entry, bool, error) {
 
 const notAnEntry = "is not a datagen cache entry"
 
-// Put returns the entry the cache holds for the key: the first one stored, so two writers of one key leave with the same reply.
-// It removes nothing but its own temporary file: a name taken by something unusable is Get's error.
-func (c *Cache) Put(key string, e Entry) (Entry, error) {
+// Encode is the bytes of the file an entry is stored as: exactly what Put writes, so a caller can look at them first.
+func Encode(key string, e Entry) ([]byte, error) {
 	// Get would never return it.
 	if e.FinishReason == "" {
-		return Entry{}, errors.New("entry has no finish reason")
+		return nil, errors.New("entry has no finish reason")
 	}
 	version, digest := formatVersion, replyHash(e)
 	data, err := json.Marshal(stored{V: &version, Key: &key, Content: &e.Content, FinishReason: &e.FinishReason, ReplySHA256: &digest})
 	if err != nil {
-		return Entry{}, err
+		return nil, err
 	}
 	data = append(data, '\n')
 	if len(data) > maxEntryBytes {
-		return Entry{}, fmt.Errorf("entry is larger than %d bytes", maxEntryBytes)
+		return nil, fmt.Errorf("entry is larger than %d bytes", maxEntryBytes)
+	}
+	return data, nil
+}
+
+// Put returns the entry the cache holds for the key: the first one stored, so two writers of one key leave with the same reply.
+// It removes nothing but its own temporary file: a name taken by something unusable is Get's error.
+func (c *Cache) Put(key string, e Entry) (Entry, error) {
+	data, err := Encode(key, e)
+	if err != nil {
+		return Entry{}, err
 	}
 	final := entryName(key)
 	if err := c.root.MkdirAll(filepath.Dir(final), 0o755); err != nil {
