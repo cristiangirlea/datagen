@@ -6,16 +6,18 @@ and structured records (invoices, job postings) for application tests.
 
 It calls a model through any OpenAI-compatible endpoint (served locally by
 [inference](https://github.com/cristiangirlea/inference)). Every model call is cached by content
-hash, so runs are restartable and reproducible. It does not call
-[php-python-ai-bridge](https://github.com/cristiangirlea/php-python-ai-bridge) yet: embeddings,
-reranking and redaction through the bridge are planned for the later filters (see
-[PLAN.md](PLAN.md)).
+hash, so runs are restartable and reproducible. A `qa` recipe can also name a
+[php-python-ai-bridge](https://github.com/cristiangirlea/php-python-ai-bridge), which scores each
+accepted record: a rerank score of its answer against its document and the similarity of its
+question to the earlier ones (see "The bridge signals"). Redaction through the bridge is planned
+for the later filters (see [PLAN.md](PLAN.md)).
 
 [PLAN.md](PLAN.md) is the work queue. Built so far: the runner for `record` recipes (structured
 records against a schema) and for `qa` recipes (questions and answers over a corpus of
-documents), and the judge pass, in which a second model checks a `qa` dataset. Not built yet:
-agent-task recipes (`task`), multi-turn `qa`, the bridge-backed signals (a rerank score for
-grounding, dedup by embedding) and thresholds calibrated against hand labels.
+documents), the bridge signals recorded for `qa` records, and the judge pass, in which a second
+model checks a `qa` dataset. Not built yet: agent-task recipes (`task`), multi-turn `qa`,
+redaction through the bridge, filters that act on the bridge's numbers, and thresholds
+calibrated against hand labels.
 
 ## Usage
 
@@ -186,6 +188,11 @@ The shape, beside `name`, `endpoint`, `sampling`, `seed` and `system` as above:
 - `judge` is the model of the judge pass, below. `run` does not need it, but it is part of the
   recipe file: adding it afterwards changes the recipe's hash, and the dataset is then
   generated again into a new directory first (with no model call: the replies are cached).
+- `bridge` (optional) is `{"endpoint": "http://127.0.0.1:8090/v1"}`: the bridge that scores the
+  accepted records, below. It is written like the model's `endpoint` (the API base path, no
+  credentials, `?` or `#`; jobs go to `<endpoint>/jobs`) and holds nothing else: the service
+  token is never in a recipe. A `bridge` member in a `record` recipe is refused, `null` included.
+  It changes the recipe's hash: the same recipe with it is another dataset.
 
 A record in `data.jsonl` is built by the tool from what it sampled and what the model replied:
 
@@ -215,6 +222,91 @@ in fixed words (`finish_reason is not "stop"`, `content does not fit the schema`
 `content has a member twice`), without a member name or a value of the reply; the reply itself
 is in `raw`.
 
+### The bridge signals
+
+With a `bridge` member, `datagen run` asks the bridge (protocol v1, `POST /v1/jobs` and polling
+`GET /v1/jobs/{id}`) for two numbers about each record the filters accepted, and writes them
+into its line in `data.jsonl`, after the members above:
+
+```json
+{"index":6,"answerable":true,...,"quote":"...","rerank_score":0.8125,"nearest_similarity":0.7216878364870323,"nearest_index":3}
+```
+
+- `rerank_score` is the `rerank` task's score of the record's answer, as the query, against its
+  document, the one candidate. Answerable records only. The number is the bridge's, as it
+  sent it.
+- `nearest_similarity` and `nearest_index`: the highest similarity of the record's question to
+  the question of an earlier accepted record, and that record's `index` (the earliest on a tie).
+  The first accepted record has neither. Every question is compared with every earlier one, so
+  this takes time quadratic in the accepted records (and holds their vectors in memory): minutes
+  at the 100,000 records a recipe may have. The similarity is the dot product of the two unit
+  vectors the `embed` task returned for the questions, computed here with every product rounded
+  on its own, so it is the same on every machine; the vectors are not written.
+- **Nothing is rejected on these numbers.** They are recorded for the thresholds a later phase
+  calibrates. A record the filters rejected is not sent: signals are computed over the accepted
+  records only, in record order, after the four filters, and do not depend on the order the
+  bridge's answers arrive in. Without the member a recipe writes the same bytes as before the
+  bridge existed, for `record` and for `qa`.
+- **The token** is the environment variable `DATAGEN_BRIDGE_TOKEN`, and nowhere else: not in a
+  recipe, a flag, a manifest, a cache entry, an error or the console. A missing or empty one
+  (or one that is not printable ASCII without spaces, or of fewer than 32 characters, which is
+  what the bridge itself requires of its tokens) is refused before any model or bridge call. It is sent as `Authorization: Bearer ...` to the bridge's endpoint only: redirects are
+  refused, proxy variables are ignored, and no response is read past 8 MiB. The endpoint is the
+  recipe's, so run only a recipe whose `bridge` endpoint you trust with the token. Plain `http`
+  is accepted only for this machine (`localhost` or a loopback address); any other host needs
+  `https`. For plain `http` the address that is dialled is checked too, and only a loopback one
+  is connected to: a `localhost` that resolves to another machine is refused before a byte is
+  sent. The bridge's own text is never shown, and neither is anything it repeats of what it was
+  sent: an error code is shown only when it is one of protocol v1's and does not hold the token,
+  and any other as `an unknown error code`.
+- **Limits** of the bridge are checked before the first job: a text of more than 8192 characters
+  (a document, an answer or a question), an answer or a question that is only whitespace (the
+  bridge refuses such a text with HTTP 400), a request of more
+  than 262144 bytes. The run stops with the limit and the document id or record index, never
+  the text. A document that an answerable record samples is checked before the first model
+  call; an answer or a question only once the replies are in, since they are the model's, and
+  before the first job. Questions go in jobs of at most 32 texts, 200000 characters and 262144
+  bytes, in record order, and an answer goes with its document in one `rerank` job. At most
+  four jobs are in flight at the bridge, whatever `--parallel` is, which is for the model's
+  slots.
+- **The cache** holds every bridge result, under a key of the bridge endpoint, the task and the
+  exact input (never the token), beside the model's replies. A second run makes no bridge call
+  and writes the same bytes. A result is checked before it is stored, and what is stored is
+  only what was checked, written by this tool (never the bridge's own JSON, so a member it adds
+  is not kept): `rerank` must rank exactly the documents sent, each once, with finite scores;
+  `embed` must give one vector for each text, of the 384 dimensions protocol v1 fixes (stated by
+  the result, and the length of every vector) and each of unit length, within what rounding to
+  six decimals allows. A model name is letters, digits and `. _ : / @ + -` (at most 128; the
+  manifest reader and the judge hold a manifest to the same rule, and an empty name is a task
+  that was not needed). What is to be stored is searched for the token, and a result that holds
+  it, in a model name or in the digits of a vector, is refused. A result that fails is an error naming the task and is not
+  stored, so a repaired bridge is asked again with the same cache; one that fails in the cache
+  is an error too, and is not asked for again in silence: remove that cache entry. The model
+  name the bridge reports must be the same in every result of a task, cached or fresh; if it
+  changed, the run stops saying so, and needs a new cache directory and a bridge that serves
+  one model.
+- **When the bridge fails** the run stops with an error that names the task and the status or
+  the bridge's error code (`bridge rerank: HTTP 429 (capacity_exceeded) after 3 retries`,
+  `bridge embed: job failed (task_failed)`, `bridge rerank: job timed_out
+  (deadline_exceeded)`, `bridge rerank: no result within 3m0s (status running); cancel was
+  requested`, `bridge embed: connection failed`) and never the bridge's free-text message nor
+  any text of a record. Nothing is published. A busy (429) or draining (503) bridge is waited
+  for as long as its `Retry-After` says, up to three times; a delay that is longer than the
+  time left for the job ends the wait at once with that status, and a deadline that passes
+  while waiting names the last HTTP status, which is taken when the headers arrive, so an answer
+  whose body stalls or is cut off or too large still reports it. A submission that was written
+  and not answered is said to have an outcome that is unknown, not to be unsubmitted. A job
+  is waited for at most three minutes. It is cancelled, as far as a request can do that, when
+  that time passes, when the run is interrupted and when a poll fails: the error that stopped
+  the run is the one reported, whatever the cancel took, and it says `cancel was requested`
+  only when the request was written, and `a cancel was attempted` otherwise. The next run finishes with the model's replies and the bridge
+  results that are cached, and asks for the rest.
+- The manifest has, beside `corpus`, `bridge` with the `endpoint` and the `rerank_model` and
+  `embed_model` names the bridge reported. A name is empty when its task was not needed: no
+  accepted answerable record, or fewer than two accepted records.
+- The command prints a second line when the run used its bridge, for example
+  `5 bridge calls, 0 cache hits`.
+
 ### The judge pass
 
 ```
@@ -239,6 +331,11 @@ is a pass of its own: serve the judge's model, then run it.
   corpus what the recipe gives, and `data.jsonl` and `rejects.jsonl` have the SHA-256 the
   manifest records. Every line of `data.jsonl` must be the record this recipe and corpus write
   for its index, with a quote that is in its document and a question no earlier line asks.
+  With a `bridge` member, a line must carry its bridge numbers as a run writes them: a
+  `rerank_score` on an answerable record and on no other, no similarity on the first line, and
+  on every later one a `nearest_index` that is an earlier line's `index`, in the form the tool
+  writes; and the manifest's `bridge` must name this recipe's endpoint and a model for a task
+  exactly when some line has its number.
   Every line of `rejects.jsonl` must be a reject as the tool writes it, of a record that is not
   in `data.jsonl`, with a reason its filter gives that record: one of the fixed phrases, the id
   of the document the record was written from, or the index of an earlier accepted record. And
@@ -271,9 +368,9 @@ What the judged directory holds:
 
 | File | Holds |
 |---|---|
-| `data.jsonl` | The records the judge kept: the lines of the input, byte for byte. |
+| `data.jsonl` | The records the judge kept: the lines of the input, byte for byte, bridge numbers included. |
 | `rejects.jsonl` | The input's rejects as they were, then one line for each record the judge rejected: its `index`, `"filter":"judge"`, the `reason` (the id of the document that does not support the answer, or of the first sampled document that answers an unanswerable question, or why the judge's reply does not count), in `raw` the record's line from the input, and in `judge_replies` what the judge replied, as it came: one text for an answerable record, one for each sampled document, in their order, for an unanswerable one. The input's rejects have no `judge_replies`. |
-| `manifest.json` | The input's manifest with, in addition, `judge` (its `endpoint`, `model` with `id`, `file_sha256` and `family`, its `sampling`, and `input_manifest_sha256`, the SHA-256 of the input's `manifest.json`); the counts of the whole set (what generation rejected stays rejected); and the `judge` filter's counts after the generation filters'. The generator stays under `endpoint` and `model`. |
+| `manifest.json` | The input's manifest (its `bridge` member too) with, in addition, `judge` (its `endpoint`, `model` with `id`, `file_sha256` and `family`, its `sampling`, and `input_manifest_sha256`, the SHA-256 of the input's `manifest.json`); the counts of the whole set (what generation rejected stays rejected); and the `judge` filter's counts after the generation filters'. The generator stays under `endpoint` and `model`. |
 
 ### The dataset directory
 
@@ -281,7 +378,7 @@ What the judged directory holds:
 |---|---|
 | `data.jsonl` | One accepted record per line, in recipe order. |
 | `rejects.jsonl` | One line per rejected record: `index`, `filter`, `reason` and `raw`, the model's text. |
-| `manifest.json` | The recipe's SHA-256, name and kind, the endpoint, the model id and file hash, the sampling parameters, the seed, the counts, per filter how many records it checked and rejected and its acceptance rate, and under `files` the SHA-256 of `data.jsonl` and of `rejects.jsonl`. |
+| `manifest.json` | The recipe's SHA-256, name and kind, the endpoint, the model id and file hash, the sampling parameters, the seed, the counts, per filter how many records it checked and rejected and its acceptance rate, and under `files` the SHA-256 of `data.jsonl` and of `rejects.jsonl`. A `qa` recipe with a bridge adds `bridge` (see "The bridge signals"). |
 
 What follows is the directory of a `record` recipe; a `qa` recipe's has the record, the filters
 and the manifest members described under "A `qa` recipe", and is written once in the same way.

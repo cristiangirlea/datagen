@@ -16,6 +16,7 @@ import (
 	"os"
 	"reflect"
 
+	"github.com/cristiangirlea/datagen/internal/bridge"
 	"github.com/cristiangirlea/datagen/internal/rootfile"
 )
 
@@ -39,6 +40,8 @@ type Manifest struct {
 	Seed     int64      `json:"seed"`
 	// Corpus is there for a qa recipe: other documents are another dataset.
 	Corpus *CorpusInfo `json:"corpus,omitempty"`
+	// Bridge is there for a qa recipe with a bridge member: the other dataset it would be without the signals.
+	Bridge *BridgeInfo `json:"bridge,omitempty"`
 	// Judge is there once the judge pass wrote the directory.
 	Judge   *JudgeInfo   `json:"judge,omitempty"`
 	Counts  Counts       `json:"counts"`
@@ -49,6 +52,13 @@ type Manifest struct {
 type CorpusInfo struct {
 	SHA256    string `json:"sha256"`
 	Documents int    `json:"documents"`
+}
+
+// BridgeInfo names the bridge and the two models it reported. A model is empty when no result of its task was needed: no answerable record is accepted, or fewer than two records are.
+type BridgeInfo struct {
+	Endpoint    string `json:"endpoint"`
+	RerankModel string `json:"rerank_model"`
+	EmbedModel  string `json:"embed_model"`
 }
 
 // JudgeInfo names the judge and the dataset it judged, by the hash of that dataset's manifest.
@@ -274,14 +284,20 @@ func ours(text []byte) (Manifest, bool) {
 	// A record dataset has no corpus and no judge; a qa dataset has its corpus, and its judge once judged.
 	switch m.Recipe.Kind {
 	case "record":
-		ok = ok && m.Corpus == nil && m.Judge == nil
+		ok = ok && m.Corpus == nil && m.Judge == nil && m.Bridge == nil
 	case "qa":
 		ok = ok && m.Corpus != nil && isSHA256(m.Corpus.SHA256) && m.Corpus.Documents >= 0 && m.Model.Family != "" &&
+			(m.Bridge == nil || (m.Bridge.Endpoint != "" && validBridgeModel(m.Bridge.RerankModel) && validBridgeModel(m.Bridge.EmbedModel))) &&
 			(m.Judge == nil || (m.Judge.Endpoint != "" && m.Judge.Model.ID != "" && m.Judge.Model.Family != "" && isSHA256(m.Judge.InputManifestSHA256)))
 	default:
 		ok = false
 	}
 	return m, ok
+}
+
+// validBridgeModel is a model name as the bridge client lets one into a result; empty is the name of a task that was not needed.
+func validBridgeModel(name string) bool {
+	return name == "" || bridge.ValidModel(name)
 }
 
 func isSHA256(s string) bool {
@@ -298,6 +314,8 @@ type Writer struct {
 	staged []*tmpFile
 	line   bytes.Buffer
 	closed bool
+	// CheckManifest, when set, sees the final bytes of the manifest before anything is put in place; its error stops the publish.
+	CheckManifest func(text []byte) error
 }
 
 type tmpFile struct {
@@ -408,6 +426,11 @@ func (w *Writer) Commit(ctx context.Context, m Manifest) (err error) {
 	text, err := m.Text()
 	if err != nil {
 		return err
+	}
+	if w.CheckManifest != nil {
+		if err := w.CheckManifest(text); err != nil {
+			return err
+		}
 	}
 	manifest, err := w.stage()
 	if err != nil {

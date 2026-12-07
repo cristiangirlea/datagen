@@ -83,6 +83,13 @@ type Judge struct {
 	Rubric   string   `json:"rubric"`
 }
 
+// Bridge is the service that scores a qa dataset's records: the rerank score of each answer against its document and the similarity of each question to the earlier ones.
+// Its token is never a member: it comes from the environment alone.
+type Bridge struct {
+	// Endpoint is the API base path, like the model's: jobs go to <endpoint>/jobs.
+	Endpoint string `json:"endpoint"`
+}
+
 // JudgeOverride replaces values of the recipe's judge; an empty one keeps the recipe's.
 type JudgeOverride struct {
 	Endpoint   string
@@ -148,6 +155,14 @@ func (r *Recipe) validateQA(members map[string]any) error {
 		if err := r.Judge.validate(); err != nil {
 			return err
 		}
+	}
+	if r.Bridge != nil {
+		endpoint, err := cleanEndpoint(r.Bridge.Endpoint)
+		if err != nil {
+			// Every message of cleanEndpoint starts with the member's name.
+			return fmt.Errorf("bridge.%w", err)
+		}
+		r.Bridge.Endpoint = endpoint
 	}
 	r.unanswerable = r.plan(share)
 	return nil

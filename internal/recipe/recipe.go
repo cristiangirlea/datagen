@@ -68,6 +68,7 @@ type Recipe struct {
 	Unanswerable       *Unanswerable `json:"unanswerable"`
 	UnanswerablePrompt string        `json:"unanswerable_prompt"`
 	Judge              *Judge        `json:"judge"`
+	Bridge             *Bridge       `json:"bridge"`
 
 	// Hash is the SHA-256 of the file's bytes, as the manifest records it.
 	Hash string `json:"-"`
@@ -275,7 +276,7 @@ func (r *Recipe) validSeed() error {
 }
 
 func (r *Recipe) validateRecord(members map[string]any) error {
-	for _, name := range []string{"corpus", "count", "categories", "unanswerable", "unanswerable_prompt", "judge"} {
+	for _, name := range []string{"corpus", "count", "categories", "unanswerable", "unanswerable_prompt", "judge", "bridge"} {
 		if _, set := members[name]; set {
 			return fmt.Errorf("%s is a member of qa recipes only", name)
 		}

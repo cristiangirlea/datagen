@@ -175,6 +175,10 @@ func TestManifestsOfEachKindAreRecognised(t *testing.T) {
 			judge := *m.Judge
 			m.Judge = &judge
 		}
+		if m.Bridge != nil {
+			bridge := *m.Bridge
+			m.Bridge = &bridge
+		}
 		edit(&m)
 		return m
 	}
@@ -197,14 +201,36 @@ func TestManifestsOfEachKindAreRecognised(t *testing.T) {
 		{"a judge without a family", change(judgedManifest(), func(m *Manifest) { m.Judge.Model.Family = "" }), false},
 		{"a judge without the input's hash", change(judgedManifest(), func(m *Manifest) { m.Judge.InputManifestSHA256 = "" }), false},
 		{"a kind of later", change(qaManifest(), func(m *Manifest) { m.Recipe.Kind = "task" }), false},
+		{"a qa dataset with a bridge", change(qaManifest(), func(m *Manifest) {
+			m.Bridge = &BridgeInfo{Endpoint: "http://127.0.0.1:8090/v1", RerankModel: "r", EmbedModel: "e"}
+		}), true},
+		{"a qa dataset with a bridge that has no model yet", change(qaManifest(), func(m *Manifest) { m.Bridge = &BridgeInfo{Endpoint: "http://127.0.0.1:8090/v1"} }), true},
+		{"a judged qa dataset with a bridge", change(judgedManifest(), func(m *Manifest) { m.Bridge = &BridgeInfo{Endpoint: "http://127.0.0.1:8090/v1", RerankModel: "r"} }), true},
+		{"a bridge without an endpoint", change(qaManifest(), func(m *Manifest) { m.Bridge = &BridgeInfo{RerankModel: "r"} }), false},
+		{"a bridge with a model name that is too long", change(qaManifest(), func(m *Manifest) {
+			m.Bridge = &BridgeInfo{Endpoint: "http://127.0.0.1:8090/v1", EmbedModel: strings.Repeat("e", 257)}
+		}), false},
+		{"a bridge with a model name of 129 bytes", change(qaManifest(), func(m *Manifest) {
+			m.Bridge = &BridgeInfo{Endpoint: "http://127.0.0.1:8090/v1", RerankModel: strings.Repeat("r", 129)}
+		}), false},
+		{"a bridge with a model name that is no name", change(qaManifest(), func(m *Manifest) {
+			m.Bridge = &BridgeInfo{Endpoint: "http://127.0.0.1:8090/v1", EmbedModel: "two words"}
+		}), false},
+		{"a bridge with a model name of the characters of names", change(qaManifest(), func(m *Manifest) {
+			m.Bridge = &BridgeInfo{Endpoint: "http://127.0.0.1:8090/v1", RerankModel: "cross-encoder/ms-marco-MiniLM-L-6-v2", EmbedModel: "BAAI/bge-small-en-v1.5"}
+		}), true},
+		{"a record dataset with a bridge", change(sampleManifest(), func(m *Manifest) { m.Bridge = &BridgeInfo{Endpoint: "http://127.0.0.1:8090/v1"} }), false},
 	}
 	for _, tc := range cases {
 		if _, got := ours(text(tc.m)); got != tc.ours {
 			t.Errorf("%s: ours = %v, want %v", tc.name, got, tc.ours)
 		}
 	}
-	// A record manifest is written as before: no member of the other kinds appears in it.
-	if record := string(text(sampleManifest())); strings.Contains(record, "corpus") || strings.Contains(record, "judge") || strings.Contains(record, "family") {
+	// A record manifest is written as before: no member of the other kinds appears in it, and a qa manifest without a bridge has no member for one.
+	if plain := string(text(qaManifest())); strings.Contains(plain, "bridge") {
+		t.Errorf("a qa manifest without a bridge names one: %s", plain)
+	}
+	if record := string(text(sampleManifest())); strings.Contains(record, "corpus") || strings.Contains(record, "judge") || strings.Contains(record, "family") || strings.Contains(record, "bridge") {
 		t.Errorf("a record manifest names members of a qa dataset: %s", record)
 	}
 }

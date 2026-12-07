@@ -171,6 +171,8 @@ func TestParseRefuses(t *testing.T) {
 		{"a member of qa recipes", swap(t, base, `"seed": 42,`, `"seed": 42, "count": 3,`), "count is a member of qa recipes only"},
 		{"a judge", swap(t, base, `"seed": 42,`, `"seed": 42, "judge": {},`), "judge is a member of qa recipes only"},
 		{"a judge that is null", swap(t, base, `"seed": 42,`, `"seed": 42, "judge": null,`), "judge is a member of qa recipes only"},
+		{"a bridge", swap(t, base, `"seed": 42,`, `"seed": 42, "bridge": {"endpoint": "http://127.0.0.1:8090/v1"},`), "bridge is a member of qa recipes only"},
+		{"a bridge that is null", swap(t, base, `"seed": 42,`, `"seed": 42, "bridge": null,`), "bridge is a member of qa recipes only"},
 		{"a corpus that is null", swap(t, base, `"seed": 42,`, `"seed": 42, "corpus": null,`), "corpus is a member of qa recipes only"},
 		{"a count that is null", swap(t, base, `"seed": 42,`, `"seed": 42, "count": null,`), "count is a member of qa recipes only"},
 		{"categories that are null", swap(t, base, `"seed": 42,`, `"seed": 42, "categories": null,`), "categories is a member of qa recipes only"},

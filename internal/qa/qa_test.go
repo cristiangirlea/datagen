@@ -80,3 +80,48 @@ func TestSchemas(t *testing.T) {
 		t.Error("ParseReply accepted a reply without a question")
 	}
 }
+
+func TestLineWithSignals(t *testing.T) {
+	score, similarity := 0.3125, 0.7216878364870323
+	answerable := Record{Index: 3, Answerable: true, DocumentIDs: []string{"lamp"}, Reply: Reply{Question: "Q?", Answer: "A.", Quote: "C"},
+		Signals: Signals{Rerank: &score, Nearest: &Nearest{Index: 1, Similarity: similarity}}}
+	// The numbers come last, so a line without them is this line cut before them.
+	want := `{"index":3,"answerable":true,"document_id":"lamp","document_ids":["lamp"],"categories":{},"question":"Q?","answer":"A.","quote":"C","rerank_score":0.3125,"nearest_similarity":0.7216878364870323,"nearest_index":1}`
+	if got := string(answerable.Line()); got != want {
+		t.Errorf("got  %s\nwant %s", got, want)
+	}
+	// Each member only when there is a number for it.
+	first := Record{Index: 0, Answerable: true, DocumentIDs: []string{"lamp"}, Reply: Reply{Question: "Q?", Answer: "A.", Quote: "C"}, Signals: Signals{Rerank: &score}}
+	if got, want := string(first.Line()), `{"index":0,"answerable":true,"document_id":"lamp","document_ids":["lamp"],"categories":{},"question":"Q?","answer":"A.","quote":"C","rerank_score":0.3125}`; got != want {
+		t.Errorf("got  %s\nwant %s", got, want)
+	}
+	unanswerable := Record{Index: 5, DocumentIDs: []string{"a", "b"}, Reply: Reply{Question: "Q?"}, Signals: Signals{Nearest: &Nearest{Index: 4, Similarity: -0.5}}}
+	if got, want := string(unanswerable.Line()), `{"index":5,"answerable":false,"document_id":null,"document_ids":["a","b"],"categories":{},"question":"Q?","nearest_similarity":-0.5,"nearest_index":4}`; got != want {
+		t.Errorf("got  %s\nwant %s", got, want)
+	}
+	// Read back, and the line it gives is the same bytes.
+	for _, record := range []Record{answerable, first, unanswerable} {
+		line := record.Line()
+		signals, err := ParseSignals(line)
+		if err != nil {
+			t.Fatal(err)
+		}
+		again := record
+		again.Signals = signals
+		if string(again.Line()) != string(line) {
+			t.Errorf("the line read back differs:\n%s\n%s", again.Line(), line)
+		}
+		// The members that were there before are read as before.
+		if index, _, err := ParseLine(line); err != nil || index != record.Index {
+			t.Errorf("ParseLine(%s) = %d, %v", line, index, err)
+		}
+	}
+	if s, err := ParseSignals([]byte(`{"index":1,"question":"Q?"}`)); err != nil || s.Rerank != nil || s.Nearest != nil {
+		t.Errorf("a line without numbers: %+v, %v", s, err)
+	}
+	for _, line := range []string{`{"nearest_index":1}`, `{"nearest_similarity":0.5}`, `{"rerank_score":"0.5"}`, `{"nearest_index":1.5,"nearest_similarity":0.5}`, `[]`, ``} {
+		if _, err := ParseSignals([]byte(line)); err == nil {
+			t.Errorf("ParseSignals(%q) gave no error", line)
+		}
+	}
+}
