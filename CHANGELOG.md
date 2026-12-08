@@ -32,6 +32,19 @@ All notable changes to this project are documented in this file. The format foll
   is never written to a dataset or the cache. Bridge results are cached like model calls, and
   `datagen judge` carries the numbers through. Recipes without the member write the same bytes
   as before.
+- `datagen calibrate <recipe.json> --in <dir> --labels <file> [--judged <dir>]`: measures the
+  filters against hand labels (`labels.jsonl`: `index`, `grounded`, `duplicate_of` per record).
+  For every rerank score and every question similarity among the labelled records, used as a
+  cut-off, it prints how many records grounding or dedup would reject and the precision and
+  recall of those rejections; with `--judged`, the same for the judge's rejections. It chooses
+  no threshold, writes no file and calls no model. The dataset is checked as the judge pass
+  checks its input, and a judged directory must be exactly what `datagen judge` wrote for it. A
+  wrong label stops it with the line number, never the line's text.
+
+### Changed
+
+- `datagen judge` refuses a `--judge-*` value that is not valid UTF-8, before any model call:
+  its manifest could not name that model as given.
 
 ### Fixed
 
