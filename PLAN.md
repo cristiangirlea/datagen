@@ -100,7 +100,7 @@ recipe ─► source ─► sample (seeded) ─► generate (schema-constrained)
 - **Done when:** this section lists the endpoint, its measured throughput, the corpus and its
   licence, and the target size.
 
-### [ ] P1: the skeleton
+### [x] P1: the skeleton
 - `datagen run <recipe.json> -o <dir>`; recipe kind `qa`, single-turn; schema-constrained
   generation; the content-addressed cache; the manifest; `--parallel` matching the server.
 - **Done when:** a second run of the same recipe makes zero model calls and writes a
@@ -127,8 +127,14 @@ recipe ─► source ─► sample (seeded) ─► generate (schema-constrained)
   `question` alone when unanswerable); the document id attached by the tool, never asked of the
   model; the corpus hash in the manifest, so a changed corpus is another dataset. Against the
   fake model server: a second run makes zero requests and leaves the three files as they are.
-- Still open: the "done when" and the real generation rate (P0 leaves it to P1) observed
-  against the local model.
+- Observed against the local server (2026-12-07), with the example `qa` recipe (`handbook`, 40
+  records, `--parallel 4`) and the model the server had loaded, Gemma 4 26B-A4B (Q4_0), as the
+  generator: 40 model calls in 69 s, about 2,090 records an hour, 39 accepted and 1 rejected (an
+  exact duplicate question). A second run made 0 model calls and left the three files as they
+  were; a run into a new directory wrote the same bytes. A run killed after 30 s (seed 8, a fresh
+  cache) had cached 19 replies and left no temporary file; the restart made only the 21 calls
+  left, and its `data.jsonl` is byte for byte what a run reading only the cache writes. The rate
+  of the chosen generator, gpt-oss-20b, is still to be measured (P2).
 
 ### [ ] P2: the filters
 - Grounded, dedup and judge, with `rejects.jsonl` and per-filter counts in the manifest.
@@ -152,7 +158,7 @@ recipe ─► source ─► sample (seeded) ─► generate (schema-constrained)
   carries the numbers through. Tested against a scripted fake bridge, not yet the real one.
 - Still open: the 50 hand labels and the thresholds calibrated on them (a rerank cut-off for
   grounding, a similarity cut-off for dedup), with precision and recall written here; the real
-  generation and judging rates; a run of both passes against the local models and the real
+  generation rate of gpt-oss-20b and the judging rate of Gemma 4 26B; a run of both passes against the local models and the real
   bridge. A document over 8192 characters stops a bridge run, since `rerank` takes no longer
   text; whether to score against a part of it is open.
 
