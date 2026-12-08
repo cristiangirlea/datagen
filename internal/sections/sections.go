@@ -4,6 +4,8 @@ package sections
 import (
 	"strings"
 	"unicode/utf8"
+
+	"github.com/cristiangirlea/datagen/internal/bridge"
 )
 
 // Split cuts LF-ended Markdown before every ATX heading outside a fenced code block, and a section longer than max at
@@ -64,7 +66,8 @@ func opensFence(line string, char *byte, length *int) bool {
 		return false
 	}
 	n := len(rest) - len(strings.TrimLeft(rest, rest[:1]))
-	if n < 3 {
+	// A backtick fence's info string holds no backtick; otherwise the line is text.
+	if n < 3 || (rest[0] == '`' && strings.Contains(rest[n:], "`")) {
 		return false
 	}
 	*char, *length = rest[0], n
@@ -80,8 +83,9 @@ func closesFence(line string, char byte, length int) bool {
 	return len(rest)-len(trimmed) >= length && strings.Trim(trimmed, " \t") == ""
 }
 
+// blank is whitespace as the bridge sees it, so no kept section is one the bridge refuses.
 func blank(line string) bool {
-	return strings.Trim(line, " \t") == ""
+	return bridge.Blank(line)
 }
 
 // section trims the blank lines around one section and cuts it to max.

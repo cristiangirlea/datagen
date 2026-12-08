@@ -221,6 +221,23 @@ func TestBuildCorpusLeavesNoFileOnFailure(t *testing.T) {
 
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
+
+	// Cancelled once the temporary file is written: it is removed and nothing is linked.
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	linked := false
+	rootfile.Link = func(*os.Root, string, string) error { linked = true; return nil }
+	if err := publishOnce(ctx, root, "out.jsonl", []byte("{}\n")); !errors.Is(err, context.Canceled) || linked {
+		t.Errorf("a build cancelled after staging: %v, linked %t", err, linked)
+	}
+	rootfile.Link = real
+	if after := entries(t, dir); !reflect.DeepEqual(after, before) {
+		t.Errorf("after a build cancelled while staging the folder holds %v, want %v", after, before)
+	}
+
 	if _, err := BuildCorpus(ctx, CorpusOptions{Out: "out.jsonl", MaxChars: 8192, Paths: []string{"a.md"}}); !errors.Is(err, context.Canceled) {
 		t.Errorf("a cancelled build: %v", err)
 	}

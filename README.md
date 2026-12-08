@@ -247,7 +247,8 @@ whole).
   from 1: `docs/setup.md#3`. A file given twice is refused, since its ids would repeat.
 - Files must be UTF-8; a byte order mark is dropped and CRLF line ends are read as LF.
 - The output is written once: an existing file is refused and left as it is, its folder must
-  exist, and a build that fails or is interrupted leaves no file. The same inputs give the same
+  exist, and a build that fails or is interrupted (Ctrl+C once) leaves no file; a second Ctrl+C
+  ends the process at once and can leave a `.datagen-*.tmp` file beside the output. The same inputs give the same
   bytes. It prints `corpus: N documents from M files; the longest has K characters`.
 
 ### The bridge signals
