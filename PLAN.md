@@ -170,10 +170,15 @@ recipe ─► source ─► sample (seeded) ─► generate (schema-constrained)
   record carries as the cut-off, what grounding and dedup would reject, with precision and
   recall, and the same for the judge's rejections. It chooses no threshold. Tested against
   invented labels on datasets of the fake model server and fake bridge.
+- Delivered since: `datagen corpus`, which builds a corpus file from Markdown files and
+  directories: cut before every heading outside a fenced code block, a section still over
+  `--max-chars` (default and highest 8192) cut at blank lines, then lines, then characters, and
+  packed greedily; ids are the file path, `#` and the number in that file. Written once, checked
+  with the corpus parser before it is published.
 - Still open: the 50 hand labels and the thresholds calibrated on them (a rerank cut-off for
   grounding, a similarity cut-off for dedup), with precision and recall written here; the real
   generation rate of gpt-oss-20b and the judging rate of Gemma 4 26B; a run of both passes against the local models and the real
-  bridge; the step that builds a corpus from Markdown files in sections under 8192 characters.
+  bridge.
   A document over 8192 characters stops a bridge run, since `rerank` takes no longer text.
   Decided 2026-12-08: the corpus is built so that no document is longer, cut at headings (and,
   for a section still too long, at paragraphs, then lines), so every document is scored whole;

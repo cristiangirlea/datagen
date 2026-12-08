@@ -15,8 +15,8 @@ for the later filters (see [PLAN.md](PLAN.md)).
 [PLAN.md](PLAN.md) is the work queue. Built so far: the runner for `record` recipes (structured
 records against a schema) and for `qa` recipes (questions and answers over a corpus of
 documents), the bridge signals recorded for `qa` records, the judge pass, in which a second
-model checks a `qa` dataset, and `datagen calibrate`, which measures the filters against hand
-labels. Not built yet: agent-task recipes (`task`), multi-turn `qa`, redaction through the
+model checks a `qa` dataset, `datagen calibrate`, which measures the filters against hand
+labels, and `datagen corpus`, which builds a corpus from Markdown. Not built yet: agent-task recipes (`task`), multi-turn `qa`, redaction through the
 bridge, filters that act on the bridge's numbers, and the thresholds themselves, which wait for
 the hand labels.
 
@@ -222,6 +222,33 @@ is kept open can reach the console. The reason of a reject is
 in fixed words (`finish_reason is not "stop"`, `content does not fit the schema`,
 `content has a member twice`), without a member name or a value of the reply; the reply itself
 is in `raw`.
+
+### Building a corpus from Markdown
+
+```
+./datagen corpus -o out/docs.jsonl docs README.md
+```
+
+`datagen corpus -o <corpus.jsonl> [--max-chars N] <file.md | dir>...`
+
+writes a corpus file for a `qa` recipe from Markdown, every document at most `--max-chars`
+characters (default and highest 8192, the bridge's limit on a text, so every document is scored
+whole).
+
+- Paths are relative to the current folder and stay inside it: an absolute path, a drive or share
+  and a `..` that leads out are refused, and no link is followed out of the folder. A directory
+  gives every regular `*.md` file under it, in name order; files are taken in the order given.
+- A file is cut into sections before every heading (`#` to `######`) outside a fenced code block;
+  text before the first heading is a section too. Blank sections and sections that hold only their
+  heading are left out. A section longer than the limit is cut at blank lines, a paragraph still
+  too long at line ends, and a line still too long every `--max-chars` characters; the pieces are
+  packed in order into as few documents as fit.
+- The id of a document is its file's path with forward slashes, `#` and its number in that file
+  from 1: `docs/setup.md#3`. A file given twice is refused, since its ids would repeat.
+- Files must be UTF-8; a byte order mark is dropped and CRLF line ends are read as LF.
+- The output is written once: an existing file is refused and left as it is, its folder must
+  exist, and a build that fails or is interrupted leaves no file. The same inputs give the same
+  bytes. It prints `corpus: N documents from M files; the longest has K characters`.
 
 ### The bridge signals
 
