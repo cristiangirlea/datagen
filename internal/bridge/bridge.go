@@ -218,14 +218,14 @@ func CheckText(text string, needsContent bool) error {
 		return errors.New("is empty")
 	case len([]rune(text)) > MaxTextChars:
 		return fmt.Errorf("is longer than the bridge's limit of %d characters", MaxTextChars)
-	case needsContent && blank(text):
+	case needsContent && Blank(text):
 		return errors.New("has no character but whitespace")
 	}
 	return nil
 }
 
-// blank is whitespace as the bridge's own check sees it: Unicode's, and the four separators below 0x20 that it adds.
-func blank(text string) bool {
+// Blank is whitespace as the bridge's own check sees it: Unicode's, and the four separators below 0x20 that it adds.
+func Blank(text string) bool {
 	return strings.TrimFunc(text, func(r rune) bool { return unicode.IsSpace(r) || (r >= 0x1c && r <= 0x1f) }) == ""
 }
 

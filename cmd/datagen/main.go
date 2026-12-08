@@ -19,7 +19,8 @@ import (
 const usage = `usage: datagen run <recipe.json> -o <dir> [--parallel N] [--cache DIR]
        datagen judge <recipe.json> --in <dir> -o <dir> [--parallel N] [--cache DIR]
                      [--judge-endpoint URL] [--judge-model ID] [--judge-file-sha256 HEX] [--judge-family NAME]
-       datagen calibrate <recipe.json> --in <dir> --labels <file> [--judged <dir>]`
+       datagen calibrate <recipe.json> --in <dir> --labels <file> [--judged <dir>]
+       datagen corpus -o <corpus.jsonl> [--max-chars N] <file.md | dir>...`
 
 func main() {
 	// The HTTP transport logs bytes a server sends unasked, and those can repeat a prompt.
@@ -46,6 +47,8 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		return judgeDataset(ctx, args[1:], stdout, stderr)
 	case "calibrate":
 		return calibrate(ctx, args[1:], stdout, stderr)
+	case "corpus":
+		return buildCorpus(ctx, args[1:], stdout, stderr)
 	case "help", "-h", "--help":
 		fmt.Fprintln(stdout, usage)
 		return 0

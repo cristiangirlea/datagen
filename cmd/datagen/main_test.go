@@ -27,7 +27,8 @@ import (
 const usageLine = "usage: datagen run <recipe.json> -o <dir> [--parallel N] [--cache DIR]\n" +
 	"       datagen judge <recipe.json> --in <dir> -o <dir> [--parallel N] [--cache DIR]\n" +
 	"                     [--judge-endpoint URL] [--judge-model ID] [--judge-file-sha256 HEX] [--judge-family NAME]\n" +
-	"       datagen calibrate <recipe.json> --in <dir> --labels <file> [--judged <dir>]\n"
+	"       datagen calibrate <recipe.json> --in <dir> --labels <file> [--judged <dir>]\n" +
+	"       datagen corpus -o <corpus.jsonl> [--max-chars N] <file.md | dir>...\n"
 
 func invoke(args ...string) (code int, stdout, stderr string) {
 	var out, errOut bytes.Buffer
