@@ -33,4 +33,10 @@ All notable changes to this project are documented in this file. The format foll
   `datagen judge` carries the numbers through. Recipes without the member write the same bytes
   as before.
 
+### Fixed
+
+- A stopped or failed run, and the cache after a failed write, remove a temporary file only while
+  its name still leads to the file the run created: a file put at that name by anything else is
+  left as it is.
+
 [Unreleased]: https://github.com/cristiangirlea/datagen/commits/main
