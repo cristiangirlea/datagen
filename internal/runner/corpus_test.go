@@ -204,6 +204,20 @@ func TestBuildCorpusFollowsNoLinkOut(t *testing.T) {
 	}
 }
 
+// stagedCancel is cancelled when it is first asked, and records what the folder held at that moment.
+type stagedCancel struct {
+	context.Context
+	look func() []string
+	seen []string
+}
+
+func (c *stagedCancel) Err() error {
+	if c.seen == nil {
+		c.seen = c.look()
+	}
+	return context.Canceled
+}
+
 func TestBuildCorpusLeavesNoFileOnFailure(t *testing.T) {
 	dir := markdownFolder(t, map[string]string{"a.md": "# A\na"})
 	before := entries(t, dir)
@@ -230,10 +244,15 @@ func TestBuildCorpusLeavesNoFileOnFailure(t *testing.T) {
 	defer root.Close()
 	linked := false
 	rootfile.Link = func(*os.Root, string, string) error { linked = true; return nil }
-	if err := publishOnce(ctx, root, "out.jsonl", []byte("{}\n")); !errors.Is(err, context.Canceled) || linked {
+	staging := &stagedCancel{Context: context.Background(), look: func() []string { return entries(t, dir) }}
+	if err := publishOnce(staging, root, "out.jsonl", []byte("{}\n")); !errors.Is(err, context.Canceled) || linked {
 		t.Errorf("a build cancelled after staging: %v, linked %t", err, linked)
 	}
 	rootfile.Link = real
+	// Sorted, the temporary name comes first.
+	if len(staging.seen) != len(before)+1 || !strings.HasPrefix(staging.seen[0], ".datagen-") || !strings.HasSuffix(staging.seen[0], ".tmp") {
+		t.Errorf("when cancelled the folder held %v, want the temporary file beside %v", staging.seen, before)
+	}
 	if after := entries(t, dir); !reflect.DeepEqual(after, before) {
 		t.Errorf("after a build cancelled while staging the folder holds %v, want %v", after, before)
 	}
