@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/cristiangirlea/datagen/internal/corpus"
 	"github.com/cristiangirlea/datagen/internal/qa"
@@ -263,6 +264,10 @@ func (r *Recipe) JudgeWith(o JudgeOverride) (*Judge, error) {
 	for _, value := range []struct{ to, from *string }{
 		{&j.Endpoint, &o.Endpoint}, {&j.Model.ID, &o.ModelID}, {&j.Model.FileSHA256, &o.FileSHA256}, {&j.Model.Family, &o.Family},
 	} {
+		// The judged manifest names the judge: a value it cannot hold as given would name another model.
+		if !utf8.ValidString(*value.from) {
+			return nil, errors.New("a judge override is not valid UTF-8")
+		}
 		if *value.from != "" {
 			*value.to = *value.from
 		}

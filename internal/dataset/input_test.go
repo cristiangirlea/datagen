@@ -325,6 +325,43 @@ func TestOpenInput(t *testing.T) {
 			t.Errorf("err = %v", err)
 		}
 	})
+	t.Run("a judged dataset opened as one", func(t *testing.T) {
+		dir := t.TempDir()
+		publish(t, dir, Expect{Recipe: recipeSHA, Corpus: corpusSHA, Judged: true}, judgedManifest(), line, rejects)
+		in, err := OpenJudged(dir, recipeSHA, recipeSHA)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer in.Close()
+		if in.Manifest.Judge == nil || in.Manifest.Judge.InputManifestSHA256 != recipeSHA {
+			t.Errorf("manifest %+v", in.Manifest)
+		}
+	})
+	for _, tc := range []struct {
+		name, recipe, input, want string
+		judged                    bool
+	}{
+		{"a generated dataset as a judged one", recipeSHA, recipeSHA, "the dataset is a generated one, not a judged one", false},
+		{"a judged dataset of another input", recipeSHA, otherRecipeSHA, "the judged dataset is of another input: its manifest names another input manifest", true},
+		{"a judged dataset of another recipe", otherRecipeSHA, recipeSHA, "the dataset is another recipe's: its manifest names another recipe hash", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			if tc.judged {
+				publish(t, dir, Expect{Recipe: recipeSHA, Corpus: corpusSHA, Judged: true}, judgedManifest(), line, rejects)
+			} else {
+				publish(t, dir, Expect{Recipe: recipeSHA, Corpus: corpusSHA}, qaManifest(), line, rejects)
+			}
+			in, err := OpenJudged(dir, tc.recipe, tc.input)
+			if err == nil {
+				in.Close()
+				t.Fatal("the directory was accepted")
+			}
+			if err.Error() != tc.want {
+				t.Errorf("err = %v, want %q", err, tc.want)
+			}
+		})
+	}
 	t.Run("a directory that is not there", func(t *testing.T) {
 		missing := filepath.Join(t.TempDir(), "missing")
 		if _, err := OpenInput(missing, recipeSHA); err == nil {
