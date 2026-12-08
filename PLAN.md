@@ -80,7 +80,7 @@ recipe ─► source ─► sample (seeded) ─► generate (schema-constrained)
 
 ## Phases (one PR each; a phase is done only when its definition of done was observed)
 
-### [ ] P0: facts
+### [x] P0: facts
 - [x] `inference` Phase 1 measured (2026-10-01, details in its PLAN.md): `scripts/serve.sh` there
   serves `http://127.0.0.1:8081/v1` with 4 slots of 8k context; about 100 t/s total at 4
   concurrent requests (about 45–50 t/s for one), so roughly 2,000 QA records an hour before
@@ -94,8 +94,13 @@ recipe ─► source ─► sample (seeded) ─► generate (schema-constrained)
   passage. Ornith-1.5-9B: 8 of 8, about 6,650 an hour. Longer passages lower both; P1 measures
   the real rate. gpt-oss-20b also reads `"reasoning_effort": "low"` from `chat_template_kwargs`;
   send it beside `enable_thinking: false`, since each model family reads its own key.
-- The first consumer and its size, chosen: proposed, a retrieval eval for the bridge, about 300
-  QA pairs over a corpus whose licence allows it (the bridge's and hrn's own docs to start).
+- [x] The first consumer and its size, chosen 2026-12-08: a retrieval eval for the bridge (P3),
+  about 300 accepted QA pairs. The corpus is the documentation of `php-python-ai-bridge` and
+  `harness` (each one's `README.md` and the Markdown under `docs/`: 37 files, about 1 MB on
+  2026-12-08), both public under the MIT licence, which allows this use; a dataset that copies
+  their text keeps their notice. The files are cut into sections under the bridge's limit of 8192
+  characters at their headings when the corpus is built (P2), which gives well over the hundred
+  documents 300 questions need.
 - [x] The format of the 50 hand-labelled samples (the calibration set for P2), agreed 2026-12-08:
   `labels.jsonl`, one object per labelled record of a generated `qa` dataset's `data.jsonl`,
   with exactly `index`, `grounded` (the document supports the answer; for an unanswerable
@@ -168,8 +173,11 @@ recipe ─► source ─► sample (seeded) ─► generate (schema-constrained)
 - Still open: the 50 hand labels and the thresholds calibrated on them (a rerank cut-off for
   grounding, a similarity cut-off for dedup), with precision and recall written here; the real
   generation rate of gpt-oss-20b and the judging rate of Gemma 4 26B; a run of both passes against the local models and the real
-  bridge. A document over 8192 characters stops a bridge run, since `rerank` takes no longer
-  text; whether to score against a part of it is open.
+  bridge; the step that builds a corpus from Markdown files in sections under 8192 characters.
+  A document over 8192 characters stops a bridge run, since `rerank` takes no longer text.
+  Decided 2026-12-08: the corpus is built so that no document is longer, cut at headings (and,
+  for a section still too long, at paragraphs, then lines), so every document is scored whole;
+  a run keeps stopping on a longer one, which is then the recipe author's error.
 
 ### [ ] P3: the consumers
 - Bridge: a retrieval eval (recall@k for `embed`, then `embed` + `rerank`) built from P2 output.
