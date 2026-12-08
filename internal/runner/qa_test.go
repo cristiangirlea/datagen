@@ -1074,6 +1074,8 @@ func TestJudgeIsRefusedBeforeAnyCall(t *testing.T) {
 		{"the generator's family in capitals", nil, recipe.JudgeOverride{Family: "FAMILY-A"}, `judge: the judge is of the generator's family "family-a"; it must be of another one`},
 		{"the generator's model id", nil, recipe.JudgeOverride{ModelID: "generator"}, `judge: the judge has the generator's model id "generator"; it must be another model`},
 		{"the generator's model file", nil, recipe.JudgeOverride{FileSHA256: strings.ToUpper(generatorSHA)}, "judge: the judge has the generator's model file hash; it must be another model"},
+		{"a model id that is not UTF-8", nil, recipe.JudgeOverride{ModelID: "judge-\xff"}, "judge: a judge override is not valid UTF-8"},
+		{"an endpoint that is not UTF-8", nil, recipe.JudgeOverride{Endpoint: "http://127.0.0.1:1/\xff"}, "judge: a judge override is not valid UTF-8"},
 		{"a recipe whose judge is of the generator's family", func(t *testing.T, s *qaSpace) {
 			s.edit(`"family": "family-b"`, `"family": "Family-A"`)
 			s.out = filepath.Join(filepath.Dir(s.out), "of the edited recipe")

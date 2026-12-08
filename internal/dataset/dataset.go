@@ -561,13 +561,22 @@ type Input struct {
 
 // OpenInput refuses a directory that is not a complete generated dataset of this recipe. Nothing in it is written or created. Call Close when done.
 func OpenInput(dir, recipeSHA256 string) (*Input, error) {
+	return openInput(dir, Expect{Recipe: recipeSHA256})
+}
+
+// OpenJudged is OpenInput for the judged dataset of the input whose manifest.json has the SHA-256 inputManifestSHA256.
+func OpenJudged(dir, recipeSHA256, inputManifestSHA256 string) (*Input, error) {
+	return openInput(dir, Expect{Recipe: recipeSHA256, Judged: true, Judge: &JudgeInfo{InputManifestSHA256: inputManifestSHA256}})
+}
+
+func openInput(dir string, want Expect) (*Input, error) {
 	root, err := os.OpenRoot(dir)
 	if err != nil {
 		return nil, err
 	}
 	// Only the open files are kept.
 	defer root.Close()
-	d := &Dir{root: root, want: Expect{Recipe: recipeSHA256}}
+	d := &Dir{root: root, want: want}
 	text, err := d.inputManifest()
 	if err != nil {
 		return nil, err
@@ -611,8 +620,12 @@ func (d *Dir) inputManifest() ([]byte, error) {
 		return nil, fmt.Errorf("%s is not a datagen manifest", ManifestFile)
 	case m.Recipe.SHA256 != d.want.Recipe:
 		return nil, errors.New("the dataset is another recipe's: its manifest names another recipe hash")
-	case m.Judge != nil:
+	case m.Judge != nil && !d.want.Judged:
 		return nil, errors.New("the dataset is a judged one: judge the generated dataset")
+	case m.Judge == nil && d.want.Judged:
+		return nil, errors.New("the dataset is a generated one, not a judged one")
+	case d.want.Judged && m.Judge.InputManifestSHA256 != d.want.Judge.InputManifestSHA256:
+		return nil, errors.New("the judged dataset is of another input: its manifest names another input manifest")
 	}
 	return text, nil
 }

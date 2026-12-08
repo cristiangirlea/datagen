@@ -18,7 +18,8 @@ import (
 
 const usage = `usage: datagen run <recipe.json> -o <dir> [--parallel N] [--cache DIR]
        datagen judge <recipe.json> --in <dir> -o <dir> [--parallel N] [--cache DIR]
-                     [--judge-endpoint URL] [--judge-model ID] [--judge-file-sha256 HEX] [--judge-family NAME]`
+                     [--judge-endpoint URL] [--judge-model ID] [--judge-file-sha256 HEX] [--judge-family NAME]
+       datagen calibrate <recipe.json> --in <dir> --labels <file> [--judged <dir>]`
 
 func main() {
 	// The HTTP transport logs bytes a server sends unasked, and those can repeat a prompt.
@@ -43,6 +44,8 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		return runRecipe(ctx, args[1:], stdout, stderr)
 	case "judge":
 		return judgeDataset(ctx, args[1:], stdout, stderr)
+	case "calibrate":
+		return calibrate(ctx, args[1:], stdout, stderr)
 	case "help", "-h", "--help":
 		fmt.Fprintln(stdout, usage)
 		return 0
@@ -64,6 +67,23 @@ func commonFlags(fs *flag.FlagSet) common {
 
 // parse returns the recipe file, or the exit code when the arguments already decided it.
 func (c common) parse(fs *flag.FlagSet, args []string, stdout, stderr io.Writer) (recipe string, code int, done bool) {
+	recipe, code, done = recipeArg(fs, args, stdout, stderr)
+	if done {
+		return "", code, true
+	}
+	switch {
+	case *c.out == "":
+		return "", usageError(stderr, "-o <dir> is required"), true
+	case *c.parallel < 1:
+		return "", usageError(stderr, "--parallel must be at least 1"), true
+	case *c.cache == "":
+		return "", usageError(stderr, "--cache must not be empty"), true
+	}
+	return recipe, 0, false
+}
+
+// recipeArg parses the flags and returns the one recipe file, or the exit code when the arguments already decided it.
+func recipeArg(fs *flag.FlagSet, args []string, stdout, stderr io.Writer) (recipe string, code int, done bool) {
 	var recipes []string
 	// The flag package stops at the first positional argument; flags may follow the recipe.
 	for rest := args; len(rest) > 0; {
@@ -80,15 +100,8 @@ func (c common) parse(fs *flag.FlagSet, args []string, stdout, stderr io.Writer)
 			rest = rest[1:]
 		}
 	}
-	switch {
-	case len(recipes) != 1:
+	if len(recipes) != 1 {
 		return "", usageError(stderr, "expected one recipe file"), true
-	case *c.out == "":
-		return "", usageError(stderr, "-o <dir> is required"), true
-	case *c.parallel < 1:
-		return "", usageError(stderr, "--parallel must be at least 1"), true
-	case *c.cache == "":
-		return "", usageError(stderr, "--cache must not be empty"), true
 	}
 	return recipes[0], 0, false
 }

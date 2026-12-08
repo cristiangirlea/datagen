@@ -96,7 +96,11 @@ recipe ─► source ─► sample (seeded) ─► generate (schema-constrained)
   send it beside `enable_thinking: false`, since each model family reads its own key.
 - The first consumer and its size, chosen: proposed, a retrieval eval for the bridge, about 300
   QA pairs over a corpus whose licence allows it (the bridge's and hrn's own docs to start).
-- 50 hand-labelled samples format agreed (the calibration set for P2).
+- [x] The format of the 50 hand-labelled samples (the calibration set for P2), agreed 2026-12-08:
+  `labels.jsonl`, one object per labelled record of a generated `qa` dataset's `data.jsonl`,
+  with exactly `index`, `grounded` (the document supports the answer; for an unanswerable
+  record, none of its documents answers the question) and `duplicate_of` (the `index` of an
+  earlier record that asks the same thing, or `null`). `datagen calibrate` reads it.
 - **Done when:** this section lists the endpoint, its measured throughput, the corpus and its
   licence, and the target size.
 
@@ -156,6 +160,11 @@ recipe ─► source ─► sample (seeded) ─► generate (schema-constrained)
   question, with that record's index; the manifest names the bridge endpoint and both model
   names. Bridge results are cached under endpoint, task and exact input, and the judge pass
   carries the numbers through. Tested against a scripted fake bridge, not yet the real one.
+- Delivered since: `datagen calibrate`, which reads the hand labels beside a generated dataset
+  (and its judged one) and prints, for every `rerank_score` and `nearest_similarity` a labelled
+  record carries as the cut-off, what grounding and dedup would reject, with precision and
+  recall, and the same for the judge's rejections. It chooses no threshold. Tested against
+  invented labels on datasets of the fake model server and fake bridge.
 - Still open: the 50 hand labels and the thresholds calibrated on them (a rerank cut-off for
   grounding, a similarity cut-off for dedup), with precision and recall written here; the real
   generation rate of gpt-oss-20b and the judging rate of Gemma 4 26B; a run of both passes against the local models and the real

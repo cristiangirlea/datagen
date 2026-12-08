@@ -14,10 +14,11 @@ for the later filters (see [PLAN.md](PLAN.md)).
 
 [PLAN.md](PLAN.md) is the work queue. Built so far: the runner for `record` recipes (structured
 records against a schema) and for `qa` recipes (questions and answers over a corpus of
-documents), the bridge signals recorded for `qa` records, and the judge pass, in which a second
-model checks a `qa` dataset. Not built yet: agent-task recipes (`task`), multi-turn `qa`,
-redaction through the bridge, filters that act on the bridge's numbers, and thresholds
-calibrated against hand labels.
+documents), the bridge signals recorded for `qa` records, the judge pass, in which a second
+model checks a `qa` dataset, and `datagen calibrate`, which measures the filters against hand
+labels. Not built yet: agent-task recipes (`task`), multi-turn `qa`, redaction through the
+bridge, filters that act on the bridge's numbers, and the thresholds themselves, which wait for
+the hand labels.
 
 ## Usage
 
@@ -371,6 +372,73 @@ What the judged directory holds:
 | `data.jsonl` | The records the judge kept: the lines of the input, byte for byte, bridge numbers included. |
 | `rejects.jsonl` | The input's rejects as they were, then one line for each record the judge rejected: its `index`, `"filter":"judge"`, the `reason` (the id of the document that does not support the answer, or of the first sampled document that answers an unanswerable question, or why the judge's reply does not count), in `raw` the record's line from the input, and in `judge_replies` what the judge replied, as it came: one text for an answerable record, one for each sampled document, in their order, for an unanswerable one. The input's rejects have no `judge_replies`. |
 | `manifest.json` | The input's manifest (its `bridge` member too) with, in addition, `judge` (its `endpoint`, `model` with `id`, `file_sha256` and `family`, its `sampling`, and `input_manifest_sha256`, the SHA-256 of the input's `manifest.json`); the counts of the whole set (what generation rejected stays rejected); and the `judge` filter's counts after the generation filters'. The generator stays under `endpoint` and `model`. |
+
+### Calibration against hand labels
+
+```
+./datagen calibrate examples/handbook.json --in out/handbook --labels labels.jsonl --judged out/handbook-judged
+```
+
+`datagen calibrate <recipe.json> --in <dir> --labels <file> [--judged <dir>]`
+
+The cut-offs for the bridge's numbers come from records labelled by hand, never from a guess.
+This command measures them against the labels: it reads a generated `qa` dataset and a labels
+file, and prints, for each filter, what it would reject. It writes nothing and calls no model.
+The dataset is checked exactly as the judge pass checks its input (see `--in` under "The judge
+pass"): a complete dataset of this recipe and its corpus as they are now, every line the record
+a run writes, bridge numbers only where a run with this recipe's `bridge` member writes them, and
+the manifest byte for byte the one a run writes for those files.
+
+The labels file is written by hand, one JSON object per line, one line for each record of
+`data.jsonl` that was labelled:
+
+```json
+{"index": 4, "grounded": true, "duplicate_of": null}
+{"index": 9, "grounded": false, "duplicate_of": 4}
+```
+
+- `index` is the record's `index`.
+- `grounded` is `true` when the record is what it claims: for an answerable record, its document
+  supports its answer; for an unanswerable one, none of its sampled documents answers its
+  question.
+- `duplicate_of` is the `index` of an earlier record of the same `data.jsonl` that asks the same
+  thing, or `null`.
+
+All three members are required and no other is allowed. A line that is not exactly that object,
+a record that is not in `data.jsonl`, a record labelled twice, or a `duplicate_of` that is not an
+earlier record of `data.jsonl` stops the command with the line's number, never its text, and so
+does a line longer than 65,536 bytes. A byte order mark at the start of the file and Windows line
+endings are fine.
+
+It prints the labels' counts, then:
+
+- **grounding**: for each `rerank_score` a labelled answerable record carries, taken as the
+  cut-off (a record below it is rejected), how many records it rejects, how many of those are
+  not grounded (right) and grounded (wrong), how many records that are not grounded it keeps
+  (missed), and the precision (right among the rejected) and recall (right among all those not
+  grounded). A labelled answerable record without a `rerank_score` is kept at every cut-off, so
+  when it is not grounded it is missed at every one; the line above the table says how many there
+  are.
+- **dedup**: the same for `nearest_similarity` (a record at or above the cut-off is rejected),
+  against the records with a `duplicate_of`.
+- **judge**, with `--judged`: the same once, for the records the judge rejected, against the
+  records that are not grounded. The judged directory must be the judge pass's output for this
+  very input, as the judge writes it: its files have the SHA-256 its manifest records; its
+  `data.jsonl` is the input's lines it keeps, in the input's order; its `rejects.jsonl` is the
+  input's rejects first, line for line, then the judge's reject of every record of the input it
+  does not keep, in record order, each holding that record's line from the input in `raw`, the
+  judge's replies (one for an answerable record, one for each of its documents for an
+  unanswerable one, each no longer than the content of one model response can be; documents of
+  the same text are one request, so one reply) and the reason the judge gives for those replies,
+  a reply cut off or not; and its manifest is, byte for byte, the input's with the judge (the
+  recipe's, only its endpoint and model set from outside, as `datagen judge` allows), the input's
+  manifest by its SHA-256, the counts of its files, and the judge's filter line after the
+  input's. An interrupt ends a calibration at once: it writes no file.
+
+A `-` is a share with nothing to share: no record rejected, or none bad. The labels are only of
+records generation accepted, so what the generation filters already rejected is not in these
+numbers. A dataset written without a `bridge` member has no numbers to try. The tool chooses no
+cut-off: the chosen one is written in `PLAN.md` with its precision and recall.
 
 ### The dataset directory
 

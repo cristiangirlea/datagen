@@ -109,16 +109,7 @@ func Judge(ctx context.Context, opt JudgeOptions) (Summary, error) {
 	if err := sameOrigin(in.Manifest, described(rec)); err != nil {
 		return Summary{}, err
 	}
-	info := &dataset.JudgeInfo{
-		Endpoint: judge.Endpoint,
-		Model:    dataset.ModelInfo{ID: judge.Model.ID, FileSHA256: judge.Model.FileSHA256, Family: judge.Model.Family},
-		Sampling: dataset.Sampling{
-			Temperature: judge.Sampling.Temperature,
-			TopP:        judge.Sampling.TopP,
-			MaxTokens:   judge.Sampling.MaxTokens,
-		},
-		InputManifestSHA256: in.ManifestSHA256,
-	}
+	info := judgeInfo(judge, in.ManifestSHA256)
 	// A judged dataset that is already in Out must be this judge's, of this input: known here, not after every call.
 	out, err := dataset.OpenFor(opt.Out, dataset.Expect{Recipe: rec.Hash, Corpus: corpus, Judged: true, Judge: info})
 	if err != nil {
@@ -191,11 +182,16 @@ func sameOrigin(found, want dataset.Manifest) error {
 
 // readLine returns the next line without its newline, and io.EOF after the last one.
 func readLine(r *bufio.Reader) ([]byte, error) {
+	return readLineUpTo(r, maxLineBytes)
+}
+
+// readLineUpTo is readLine for a line of at most limit bytes.
+func readLineUpTo(r *bufio.Reader, limit int) ([]byte, error) {
 	var line []byte
 	for {
 		part, err := r.ReadSlice('\n')
-		if len(line)+len(part) > maxLineBytes+1 {
-			return nil, fmt.Errorf("is longer than %d bytes", maxLineBytes)
+		if len(line)+len(part) > limit+1 {
+			return nil, fmt.Errorf("is longer than %d bytes", limit)
 		}
 		line = append(line, part...)
 		switch {
@@ -245,6 +241,10 @@ func (p *pass) requests(line []byte) (index int, sample recipe.Sample, requests 
 	if !bytes.Equal(record.Line(), line) {
 		return 0, recipe.Sample{}, nil, errNotThisRecipes
 	}
+	// A pass without a judge only checks the input.
+	if p.judge == nil {
+		return index, sample, nil, nil
+	}
 	request := func(task, schema, user string) model.Request {
 		system := task
 		if p.judge.Rubric != "" {
@@ -278,6 +278,20 @@ func (p *pass) requests(line []byte) (index int, sample recipe.Sample, requests 
 		requests = append(requests, request(answersTask, qa.AnswersSchema, user))
 	}
 	return index, sample, requests, nil
+}
+
+// judgeInfo is the judge and the input as the judged manifest names them.
+func judgeInfo(judge *recipe.Judge, inputManifestSHA256 string) *dataset.JudgeInfo {
+	return &dataset.JudgeInfo{
+		Endpoint: judge.Endpoint,
+		Model:    dataset.ModelInfo{ID: judge.Model.ID, FileSHA256: judge.Model.FileSHA256, Family: judge.Model.Family},
+		Sampling: dataset.Sampling{
+			Temperature: judge.Sampling.Temperature,
+			TopP:        judge.Sampling.TopP,
+			MaxTokens:   judge.Sampling.MaxTokens,
+		},
+		InputManifestSHA256: inputManifestSHA256,
+	}
 }
 
 // asRecord is a line of data.jsonl as the filters read it.
