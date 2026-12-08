@@ -40,6 +40,11 @@ All notable changes to this project are documented in this file. The format foll
   no threshold, writes no file and calls no model. The dataset is checked as the judge pass
   checks its input, and a judged directory must be exactly what `datagen judge` wrote for it. A
   wrong label stops it with the line number, never the line's text.
+- `datagen corpus -o <corpus.jsonl> [--max-chars N] <file.md | dir>...`: builds the corpus a `qa`
+  recipe reads from Markdown files, cut at headings into documents no longer than the bridge's
+  limit of 8192 characters (a section still too long at blank lines, then lines). Each document's
+  id is its file's path and its number in that file; the output is written once and never
+  replaces a file.
 
 ### Changed
 
