@@ -39,5 +39,14 @@ CI skips a change that touches only top-level `*.md` or `docs/**.md`. For such a
 for `.claude/settings.json`, also run `git diff --check origin/main...HEAD` and parse the
 settings file (`node -e "JSON.parse(require('fs').readFileSync('.claude/settings.json','utf8'))"`).
 
-`go test -race` needs a C compiler, which this Windows machine lacks; say so instead of
-reporting it as run.
+The owner, and an agent working for the owner, also runs the scrub check in Git Bash before a push
+or a merge. The word list is private and stays outside this repository: `SCRUB_WORDS` holds its
+path, and the names after it are public repositories. A contributor skips it.
+
+```bash
+scripts/scrub-check.sh "${SCRUB_WORDS:?set it to the private word list}" datagen harness hrn-evals inference
+```
+
+If `SCRUB_WORDS` is not set, say that the scrub check was not run.
+
+`go test -race` needs a C compiler; where there is none, say so instead of reporting it as run.

@@ -517,3 +517,7 @@ publishes all three files and the other is refused, having put nothing in place.
 While it runs, the tool writes into files named `.datagen-<random>.tmp` in the dataset
 directory and removes its own when it ends. A killed run leaves its two or three behind; they
 can be deleted.
+
+## Licence
+
+[MIT](LICENSE).

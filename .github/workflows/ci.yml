@@ -13,17 +13,23 @@ permissions:
 
 jobs:
   check:
-    # A private repository: the owner's runner only. Without the variable the job is skipped,
-    # never moved to a hosted runner.
-    if: ${{ vars.CI_RUNNER != '' }}
-    runs-on: ${{ vars.CI_RUNNER }}
-    timeout-minutes: 10
-    env:
-      # The runner shows every CPU of its node inside a small memory limit; the go command
-      # would start one compiler or test binary per CPU.
-      GOFLAGS: -p=4
+    # GitHub's standard runners are free for a public repository; in a private copy the job is
+    # skipped. Never a self-hosted runner: a pull request here can come from anyone.
+    if: ${{ github.event.repository.private == false }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    # Git Bash on Windows, so that the steps read the same.
+    defaults:
+      run:
+        shell: bash
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod

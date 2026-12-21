@@ -19,7 +19,8 @@ and its reason.
 | `cmd/datagen/` | The command: `datagen run <recipe.json> -o <dir> [--parallel N] [--cache DIR]`, `datagen judge <recipe.json> --in <dir> -o <dir>`, `datagen calibrate <recipe.json> --in <dir> --labels <file> [--judged <dir>]` and `datagen corpus -o <corpus.jsonl> [--max-chars N] <file.md \| dir>...`. |
 | `internal/` | `recipe` (parse, validate, sample), `corpus` (the documents of a `qa` recipe), `sections` (Markdown cut into documents under a character limit), `qa` (its reply schemas, its record and the bridge numbers on it), `schema` (the JSON Schema subset), `model` (the chat call), `bridge` (the bridge's job API: rerank and embed), `cache`, `filter` (the chain; grounded, duplicate, judge), `dataset` (the three files, written once, and read by a later pass), `rootfile` (the checked open and the hard-link probe both use), `runner` (ties them together: `Run`, `Judge`, `Calibrate`, `BuildCorpus`). |
 | `examples/` | Recipes the README refers to, and the corpus of the `qa` one; invented content only. |
-| `.github/workflows/ci.yml` | CI on the owner's runner. `.claude/skills/check/` runs the same commands. |
+| `.github/workflows/ci.yml` | CI on GitHub's runners, Linux and Windows. `.claude/skills/check/` runs the same commands. |
+| `scripts/scrub-check.sh` | Fails when a file or commit holds a word of the owner's private list; the owner runs it before publishing or merging. |
 | `out/`, `.cache/` | Ignored: generated datasets and the model-call cache. |
 
 ## Checks
@@ -27,7 +28,7 @@ and its reason.
 The full local checks are what CI runs (`/check` runs them), from the repository root:
 `gofmt -l .` (must print nothing), `go vet ./...`, `go build ./...`, `go test -count=1 ./...`.
 Tests use a fake model server (`net/http/httptest`): no GPU, no network beyond loopback.
-`.github/workflows/ci.yml` runs them on `vars.CI_RUNNER` for pull requests and pushes to `main`,
+`.github/workflows/ci.yml` runs them on Linux and Windows for pull requests and pushes to `main`,
 and skips a change that touches only top-level `*.md` or `docs/**.md`. For such a change, and
 for `.claude/settings.json`, run `git diff --check origin/main...HEAD` and parse the settings
 (`node -e "JSON.parse(...)"`) by hand.
@@ -61,9 +62,8 @@ for `.claude/settings.json`, run `git diff --check origin/main...HEAD` and parse
   each piece is a branch whose PR targets it under every condition below, and the feature branch
   reaches `main` through one PR. The branch finishes everything its phase or issue asks. A defect
   in what the branch touches is fixed here; one elsewhere gets an issue and its own branch.
-- **Everything is tested before a merge**: the full local checks (see Checks; with no CI they
-  are the gate) and tests for every behaviour the change adds or alters; once CI exists, also CI
-  green on the owner's runners. Only then may an agent merge its PR, and only through the PR
+- **Everything is tested before a merge**: the full local checks (see Checks) and tests for every
+  behaviour the change adds or alters, and CI green. Only then may an agent merge its PR, and only through the PR
   (`gh pr merge <n> --merge --delete-branch --match-head-commit <sha>`), when an independent
   review ran and every defect it found is fixed in the branch, a security read of the diff has
   nothing open, and the head being merged is the commit all of that ran on. Merge `main` in once
@@ -82,10 +82,13 @@ for `.claude/settings.json`, run `git diff --check origin/main...HEAD` and parse
 - Commit messages and PR titles are plain sentences, optionally an area first
   (`plan: gpt-oss-20b generates, Gemma 4 26B judges`). No conventional-commit prefixes, no
   emoji, no AI attribution anywhere (no `Co-Authored-By` or "Generated with" in commits, PR
-  text or docs). Commits use the owner's identity: check `git config user.email` first.
-- Private repository: CI spends no GitHub Actions minutes. When CI is added, Linux jobs run only
-  on `vars.CI_RUNNER`, Windows on `vars.CI_RUNNER_WINDOWS` (merged code only, not PRs); never a
-  hosted-runner fallback.
+  text or docs). Commits carry their author's own
+  GitHub no-reply address: check `git config user.email` first.
+- **Public repository.** CI runs on GitHub's standard runners only, never on a self-hosted one: a
+  pull request can come from anyone. No machine paths, personal addresses, client names or names
+  of private repositories in files, commits, issues or pull requests. The owner checks
+  that with `scripts/scrub-check.sh` and a private word list before a push of their own and before
+  a merge; a contributor does not need the list, only the checks above.
 - Secrets (`.env`, API keys for a hosted endpoint) are never read, printed or committed.
 - Small diffs: don't restyle what you didn't change. Not sure? Ask, with one proposal.
 - **Changelog and releases.** `CHANGELOG.md` follows Keep a Changelog. A change users get has its
