@@ -639,6 +639,28 @@ func TestCalibrateRefusesDirectoriesThatAreNotTheirs(t *testing.T) {
 	})
 }
 
+func TestCalibrateHoldsAQuoteToItsDocumentsBytes(t *testing.T) {
+	s, _, _, _ := judgedSpace(t)
+	labels := writeLabelsFor(t, s.out)
+	input := files(t, s.out)
+	lines := strings.SplitAfter(strings.TrimSuffix(input[0], "\n"), "\n")
+	at := slices.IndexFunc(lines, func(line string) bool { return strings.Contains(line, " "+marker+`"`) })
+	if at < 0 {
+		t.Fatal("no line whose quote ends with the marker")
+	}
+	document := *decodeLines[signalLine](t, input[0])[at].DocumentID
+	// The quote reads the same as the document's passage and is not its bytes; the manifest fits the changed file.
+	lines[at] = strings.Replace(lines[at], " "+marker+`"`, "  "+marker+`"`, 1)
+	m := manifestOf(t, input[2])
+	dir := filepath.Join(t.TempDir(), "crafted")
+	craft(t, dir, dataset.Expect{Recipe: m.Recipe.SHA256, Corpus: m.Corpus.SHA256}, m, lines, input[1])
+	_, err := Calibrate(CalibrateOptions{Recipe: s.recipe, In: dir, Labels: labels})
+	want := fmt.Sprintf("input directory: data.jsonl line %d does not pass the grounded filter: the quote is not in document %q", at+1, document)
+	if err == nil || err.Error() != want {
+		t.Errorf("err = %v, want %q", err, want)
+	}
+}
+
 // writeLabelsFor labels the first record of the dataset in dir.
 func writeLabelsFor(t *testing.T, dir string) string {
 	t.Helper()

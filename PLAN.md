@@ -175,6 +175,16 @@ recipe ─► source ─► sample (seeded) ─► generate (schema-constrained)
   `--max-chars` (default and highest 8192) cut at blank lines, then lines, then characters, and
   packed greedily; ids are the file path, `#` and the number in that file. Written once, checked
   with the corpus parser before it is published.
+- Delivered since: `grounded` finds the quote as a passage of the document instead of only byte
+  for byte. A quote that is not in the document as it is still counts when it reads the same
+  with every run of white space as one space (and none around the quote), U+2010 to U+2015 and
+  U+2212 as `-`, U+2018, U+2019, U+201A, U+201B, U+2032 as `'` and U+201C, U+201D, U+201E,
+  U+201F, U+2033 as `"`; nothing else is equal (not case, not Markdown marks, not U+2026). The
+  record's quote in `data.jsonl` is then the first matching passage in the document's exact
+  bytes, so the judge pass and `calibrate` keep checking their input byte for byte. Reject
+  reasons, manifest and cache keys are unchanged. Measured: over two runs of 20 records with
+  gpt-oss-20b the byte-for-byte check rejected 12 and 9 answerable records, of which 9 and 6
+  match under this rule. This is still a check of the quote, not a threshold.
 - Still open: the 50 hand labels and the thresholds calibrated on them (a rerank cut-off for
   grounding, a similarity cut-off for dedup), with precision and recall written here; the real
   generation rate of gpt-oss-20b and the judging rate of Gemma 4 26B; a run of both passes against the local models and the real

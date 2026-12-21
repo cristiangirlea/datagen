@@ -385,8 +385,11 @@ func writeSignals(ctx context.Context, rec *recipe.Recipe, store *cache.Cache, k
 		} else {
 			summary.Accepted++
 			var parsed qa.Reply
+			var line qa.Record
 			if parsed, err = qa.ParseReply(reply.Content); err == nil {
-				line := qaRecord(i, rec.Sample(i), parsed)
+				line, err = storedRecord(i, rec.Sample(i), parsed)
+			}
+			if err == nil {
 				line.Signals = signals[i]
 				row := line.Line()
 				// A row with the bridge's numbers is looked at as it will be written: valid numbers can be assembled into the token.

@@ -1900,3 +1900,22 @@ func TestJudgeRefusesABridgeModelNameTheRunWouldNotHaveStored(t *testing.T) {
 	s.mustRunBridge(4)
 	s.mustJudge()
 }
+
+func TestBridgeRunStoresTheDocumentsPassageToo(t *testing.T) {
+	s := newBridgeSpace(t)
+	s.copyLoosely()
+	if summary := s.mustRunBridge(4); summary.Records != 12 || summary.Accepted != 12 || summary.Rejected != 0 {
+		t.Fatalf("summary %+v, want 12 records accepted", summary)
+	}
+	got := s.dataset()
+	var lines []qaLine
+	for _, line := range decodeLines[signalLine](t, got[0]) {
+		// The writer with the signals stores the passage as the other does, and scores the record.
+		if *line.Answerable && line.RerankScore == nil {
+			t.Errorf("record %d has no rerank score", *line.Index)
+		}
+		lines = append(lines, line.qaLine)
+	}
+	s.wantPassages(lines)
+	s.wantJudgedAsWritten()
+}

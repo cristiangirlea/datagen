@@ -195,7 +195,8 @@ The shape, beside `name`, `endpoint`, `sampling`, `seed` and `system` as above:
   token is never in a recipe. A `bridge` member in a `record` recipe is refused, `null` included.
   It changes the recipe's hash: the same recipe with it is another dataset.
 
-A record in `data.jsonl` is built by the tool from what it sampled and what the model replied:
+A record in `data.jsonl` is built by the tool from what it sampled and what the model replied
+(the `quote` as the document has it, see the filters below):
 
 ```json
 {"index":3,"answerable":true,"document_id":"lamp-hours","document_ids":["lamp-hours"],"categories":{"type":"a factual question","persona":"a visitor"},"question":"...","answer":"...","quote":"..."}
@@ -206,8 +207,22 @@ documents in `document_ids`, and no `answer` or `quote`. The ids are the ones th
 the model is never asked for one, and a reply that names one does not fit the schema.
 
 Four filters run, in this order: `complete` and `schema` as for a `record` recipe, then
-`grounded` (an answerable record's quote must be in its document's text, byte for byte) and
-`duplicate` (a question that is byte for byte that of an earlier accepted record). The manifest
+`grounded` (an answerable record's quote must be a passage of its document's text) and
+`duplicate` (a question that is byte for byte that of an earlier accepted record).
+
+A quote is a passage of the document when it is in the text byte for byte. A model seldom copies
+that exactly, so a quote also counts when it reads the same as a passage under three
+equalities and no other: every run of white space is one space, and white space around the
+quote is dropped; the dashes U+2010 to U+2015 and the minus sign U+2212 are `-`; the marks
+U+2018, U+2019, U+201A, U+201B and U+2032 are `'`, and U+201C, U+201D, U+201E, U+201F and
+U+2033 are `"`. Capitals, Markdown marks and `…` for three dots are differences, and a quote
+that is only white space matches nothing unless the text has it as it is. The `quote` written
+to `data.jsonl` is then the first such passage in the document's own bytes, not the model's
+spelling of it (the reply as the model wrote it stays in the cache), so the quote of every
+record in `data.jsonl` is in its document byte for byte. The reject reasons, the manifest and
+the cache keys are the same as under a byte-for-byte check.
+
+The manifest
 also has `model.family` and, under `corpus`, the SHA-256 of the corpus file and its number of
 documents. A changed corpus is another dataset: a run into the directory of the earlier one is
 refused before any model call.
@@ -359,7 +374,9 @@ is a pass of its own: serve the judge's model, then run it.
   hash and the corpus's, says of the generator (endpoint, model, sampling), the seed and the
   corpus what the recipe gives, and `data.jsonl` and `rejects.jsonl` have the SHA-256 the
   manifest records. Every line of `data.jsonl` must be the record this recipe and corpus write
-  for its index, with a quote that is in its document and a question no earlier line asks.
+  for its index, with a quote that is in its document byte for byte (a run stores the document's
+  own bytes, so the equalities of the `grounded` filter are not applied to a dataset; the same
+  holds for `calibrate`) and a question no earlier line asks.
   With a `bridge` member, a line must carry its bridge numbers as a run writes them: a
   `rerank_score` on an answerable record and on no other, no similarity on the first line, and
   on every later one a `nearest_index` that is an earlier line's `index`, in the form the tool

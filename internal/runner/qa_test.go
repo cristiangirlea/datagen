@@ -1604,6 +1604,15 @@ func TestJudgeRefusesAnInputThatAgreesOnlyWithItself(t *testing.T) {
 			})
 			return fmt.Sprintf("input directory: data.jsonl line %d does not pass the grounded filter: the quote is not in document %q", at+1, *lines[at].DocumentID)
 		}},
+		{"a quote that only reads the same as a passage of its document", func(t *testing.T, s *qaSpace, _ int) string {
+			// A run stores the document's own bytes: a dataset is held to them, where a reply is not.
+			lines := decodeLines[qaLine](t, s.file("data.jsonl"))
+			at := slices.IndexFunc(lines, func(line qaLine) bool { return *line.Answerable })
+			s.rewrite("data.jsonl", func(text string) string {
+				return strings.Replace(text, " "+marker+`"}`, "  "+marker+`"}`, 1)
+			})
+			return fmt.Sprintf("input directory: data.jsonl line %d does not pass the grounded filter: the quote is not in document %q", at+1, *lines[at].DocumentID)
+		}},
 		{"a quote of another document of the corpus", func(t *testing.T, s *qaSpace, _ int) string {
 			lines := decodeLines[qaLine](t, s.file("data.jsonl"))
 			at := slices.IndexFunc(lines, func(line qaLine) bool { return *line.Answerable })
@@ -2391,4 +2400,137 @@ func TestRecipeThatIsALinkOutOfItsFolder(t *testing.T) {
 			t.Errorf("%d requests for a recipe that was refused, want none", s.f.count()-requests)
 		}
 	})
+}
+
+// signDocuments is the corpus of the qa tests with a last sentence in typographic marks and two spaces: text a model rarely copies byte for byte.
+func signDocuments() []corpus.Document {
+	documents := append([]corpus.Document(nil), qaDocuments...)
+	for i := range documents {
+		documents[i].Text += " The sign says \u201cback  soon\u201d \u2013 in chalk."
+	}
+	return documents
+}
+
+// looselyCopied is a passage as a model copies it: plain marks, other white space, and white space around it.
+func looselyCopied(passage string) string {
+	return "\n" + strings.NewReplacer("\u201c", `"`, "\u201d", `"`, "\u2013", "-", "  ", " ", ". ", ".\n").Replace(passage) + " "
+}
+
+// copyLoosely gives the space the corpus of signDocuments and a model that quotes the whole document of every answerable record, loosely copied.
+func (s *qaSpace) copyLoosely() {
+	s.t.Helper()
+	s.writeCorpus(corpusText(signDocuments()))
+	rec := s.load()
+	quotes := map[int]string{}
+	for i := range rec.Records() {
+		if sample := rec.Sample(i); sample.Answerable {
+			quotes[i] = looselyCopied(sample.Documents[0].Text)
+			if strings.Contains(sample.Documents[0].Text, quotes[i]) {
+				s.t.Fatalf("the copy of record %d is in its document as it is", i)
+			}
+		}
+	}
+	s.sc.setGenerate(func(index int, a asked) (string, string) {
+		if quote, answerable := quotes[index]; answerable {
+			return qaReply(questionOf(index), answerOf(index), quote), "stop"
+		}
+		return "", ""
+	})
+}
+
+// wantPassages fails the test unless each of the six answerable lines quotes its whole document in the document's own bytes.
+func (s *qaSpace) wantPassages(lines []qaLine) {
+	s.t.Helper()
+	rec := s.load()
+	answerable := 0
+	for _, line := range lines {
+		if !*line.Answerable {
+			continue
+		}
+		answerable++
+		text := rec.Sample(*line.Index).Documents[0].Text
+		if line.Quote == nil || *line.Quote != text {
+			s.t.Errorf("record %d: its quote is not the passage of its document, byte for byte", *line.Index)
+		}
+	}
+	if answerable != 6 {
+		s.t.Errorf("%d answerable records in data.jsonl, want 6", answerable)
+	}
+}
+
+// wantJudgedAsWritten runs the judge pass over the dataset, which must keep every line, and looks at what the judge was shown.
+func (s *qaSpace) wantJudgedAsWritten() {
+	s.t.Helper()
+	summary := s.mustJudge()
+	if summary.Records != 12 || summary.Accepted != 12 || summary.Rejected != 0 || summary.Calls != 18 {
+		s.t.Fatalf("the judge pass: %+v, want 12 records kept after 18 calls", summary)
+	}
+	if judged := files(s.t, s.judged); judged[0] != s.file("data.jsonl") || judged[1] != "" {
+		s.t.Errorf("the judged data.jsonl is not the input's, or a record was rejected: %s", judged[1])
+	}
+	shown := 0
+	for _, c := range s.f.seen() {
+		a := parseAsked(c)
+		if !a.byJudge() || !strings.Contains(a.Schema, "supported") {
+			continue
+		}
+		shown++
+		var message struct{ Document, Quote string }
+		// The judge reads the passage of the document, not what the generator wrote for it.
+		if err := json.Unmarshal([]byte(a.User), &message); err != nil || message.Quote == "" || message.Quote != message.Document {
+			s.t.Errorf("record %d: the judge is shown a quote that is not the document's passage (%v)", int(a.Seed)-qaSeed, err)
+		}
+	}
+	if shown != 6 {
+		s.t.Errorf("%d requests about an answerable record, want 6", shown)
+	}
+}
+
+func TestQuoteThatOnlyReadsTheSameIsStoredAsTheDocumentsPassage(t *testing.T) {
+	s := newQASpace(t)
+	s.copyLoosely()
+	if summary, want := s.mustRun(4), (Summary{Records: 12, Accepted: 12, Calls: 12}); summary != want {
+		t.Fatalf("summary %+v, want %+v", summary, want)
+	}
+	got := s.dataset()
+	if got[1] != "" {
+		t.Fatalf("rejects.jsonl %q, want none", got[1])
+	}
+	s.wantPassages(decodeLines[qaLine](t, got[0]))
+	// The filter counts as before: it checked the six quotes and let them through.
+	all := 1.0
+	if stat, want := manifestOf(t, got[2]).Filters[2], (dataset.FilterStat{Name: "grounded", Checked: 6, AcceptanceRate: &all}); !reflect.DeepEqual(stat, want) {
+		t.Errorf("the manifest's grounded filter %+v, want %+v", stat, want)
+	}
+	s.wantJudgedAsWritten()
+	// A second run reads the same replies from the cache and writes the same passages.
+	s.out = filepath.Join(filepath.Dir(s.out), "again")
+	if summary, want := s.mustRun(4), (Summary{Records: 12, Accepted: 12, CacheHits: 12}); summary != want {
+		t.Fatalf("the second run: %+v, want %+v", summary, want)
+	}
+	if s.dataset() != got {
+		t.Error("the second run wrote another dataset")
+	}
+}
+
+func TestStoredRecordQuotesItsDocumentOrIsAnError(t *testing.T) {
+	sample := recipe.Sample{Answerable: true, Documents: []corpus.Document{{ID: "door", Text: "The red  door opens at nine."}}}
+	reply := qa.Reply{Question: "Q?", Answer: "A.", Quote: " red door\nopens "}
+	stored, err := storedRecord(3, sample, reply)
+	if err != nil || stored.Reply.Quote != "red  door opens" || stored.Index != 3 {
+		t.Errorf("storedRecord = %+v, %v", stored, err)
+	}
+	// The judge builds the line of its input with qaRecord: the quote stays what the line says.
+	if got := qaRecord(3, sample, reply).Reply.Quote; got != reply.Quote {
+		t.Errorf("qaRecord changed the quote to %q", got)
+	}
+	reply.Quote = "The blue door"
+	if _, err := storedRecord(3, sample, reply); err == nil || err.Error() != `the quote of an accepted record is not in document "door"` {
+		t.Errorf("a quote that is not in the document: err = %v", err)
+	}
+	// An unanswerable record has no document of its own to quote.
+	sample.Answerable = false
+	if stored, err := storedRecord(4, sample, qa.Reply{Question: "Q?"}); err != nil || stored.Reply != (qa.Reply{Question: "Q?"}) {
+		t.Errorf("an unanswerable record: %+v, %v", stored, err)
+	}
 }
