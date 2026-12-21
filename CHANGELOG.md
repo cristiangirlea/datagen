@@ -48,6 +48,11 @@ All notable changes to this project are documented in this file. The format foll
 
 ### Changed
 
+- A `qa` record's quote no longer has to be copied byte for byte: it is accepted when it reads
+  the same as a passage of its document with white space, dashes and quotation marks spelled one
+  way (line breaks, a curly quotation mark, an en dash), and `data.jsonl` then stores the
+  document's own passage. Case, Markdown marks and `…` still count as differences, and a dataset
+  is still checked byte for byte by `datagen judge` and `datagen calibrate`.
 - `datagen judge` refuses a `--judge-*` value that is not valid UTF-8, before any model call:
   its manifest could not name that model as given.
 
