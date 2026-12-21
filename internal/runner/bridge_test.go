@@ -783,7 +783,7 @@ func TestBridgeFailuresStopTheRunAndTheNextRunFinishes(t *testing.T) {
 				}
 				return "succeeded", ""
 			}
-		}, "no result within 150ms (status running); cancel was requested"},
+		}, "no result within 2s (status running); cancel was requested"},
 	}
 	// Every job of an uninterrupted run, by task and exact input.
 	reference := newBridgeSpace(t)
@@ -799,9 +799,12 @@ func TestBridgeFailuresStopTheRunAndTheNextRunFinishes(t *testing.T) {
 			fixedScenario(s.qaSpace)
 			tc.break_(s.b)
 			timing := quickTiming
-			timing.Deadline = 150 * time.Millisecond
+			if tc.name == "slow" {
+				// Only this case waits its deadline out: long enough for a busy machine to finish the first job and submit the second.
+				timing.Deadline = 2 * time.Second
+			}
 			// A job that never ends is looked at often enough to be seen to run, not to use up the machine's ports.
-			timing.Poll = 10 * time.Millisecond
+			timing.Poll = 20 * time.Millisecond
 			// One worker: the first job is cached before the second breaks.
 			_, err := Run(context.Background(), Options{Recipe: s.recipe, Out: s.out, Cache: s.cache, Parallel: 1, Client: fastClient(), BridgeTiming: &timing})
 			if err == nil || !strings.Contains(err.Error(), tc.want) || !strings.Contains(err.Error(), "bridge ") {

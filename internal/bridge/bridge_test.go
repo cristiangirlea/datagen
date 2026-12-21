@@ -15,6 +15,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -45,7 +46,13 @@ type script struct {
 
 func (sc *script) server(t *testing.T) *httptest.Server {
 	t.Helper()
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := httptest.NewServer(sc.handler())
+	t.Cleanup(srv.Close)
+	return srv
+}
+
+func (sc *script) handler() http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(io.LimitReader(r.Body, 1<<20))
 		sc.mu.Lock()
 		sc.seen = append(sc.seen, r.Method+" "+r.URL.Path)
@@ -61,7 +68,10 @@ func (sc *script) server(t *testing.T) *httptest.Server {
 			}
 		case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/cancel"):
 			if sc.cancel != nil {
+				// Without the lock: a test's clock can stand still while another request waits for it.
+				sc.mu.Unlock()
 				sc.cancel(strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, "/v1/jobs/"), "/cancel"))
+				sc.mu.Lock()
 			}
 			status, out = 200, `{}`
 		case r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/v1/jobs/"):
@@ -77,9 +87,61 @@ func (sc *script) server(t *testing.T) *httptest.Server {
 		}
 		w.WriteHeader(status)
 		io.WriteString(w, out)
-	}))
-	t.Cleanup(srv.Close)
-	return srv
+	})
+}
+
+// pipes is a listener whose connections are in memory.
+type pipes struct {
+	conns  chan net.Conn
+	closed chan struct{}
+	once   sync.Once
+}
+
+func (p *pipes) Accept() (net.Conn, error) {
+	select {
+	case conn := <-p.conns:
+		return conn, nil
+	case <-p.closed:
+		return nil, net.ErrClosed
+	}
+}
+
+func (p *pipes) Close() error {
+	p.once.Do(func() { close(p.closed) })
+	return nil
+}
+
+func (p *pipes) Addr() net.Addr { return &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1)} }
+
+func (p *pipes) dial(ctx context.Context, _, _ string) (net.Conn, error) {
+	near, far := net.Pipe()
+	select {
+	case p.conns <- far:
+		return near, nil
+	case <-p.closed:
+		return nil, &net.OpError{Op: "dial", Err: net.ErrClosed}
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+}
+
+// piped is a client and its bridge for a test of a deadline, to be called in a synctest bubble: connections in memory and a clock that moves only when everything waits, so the machine's speed decides nothing.
+func piped(t *testing.T, bridge http.Handler, timing Timing) (*Client, *pipes) {
+	t.Helper()
+	c, err := New("http://127.0.0.1/v1", token, timing)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := &pipes{conns: make(chan net.Conn), closed: make(chan struct{})}
+	c.http.Transport.(*http.Transport).DialContext = p.dial
+	srv := &http.Server{Handler: bridge}
+	go srv.Serve(p)
+	t.Cleanup(func() {
+		srv.Close()
+		// On the fake clock, for a handler still in a sleep of its own: a bubble ends only when nothing in it runs.
+		time.Sleep(time.Minute)
+	})
+	return c, p
 }
 
 func jobText(id, task, status, result, errCode string) string {
@@ -428,23 +490,26 @@ func TestInstanceIdPrefixIsAccepted(t *testing.T) {
 }
 
 func TestJobThatDoesNotEndIsCancelledAtTheDeadline(t *testing.T) {
-	var cancelled []string
-	sc := accepted(TaskRerank, rerankResult, 1<<30)
-	sc.cancel = func(id string) { cancelled = append(cancelled, id) }
-	timing := quick
-	timing.Deadline = 80 * time.Millisecond
-	timing.Poll = 5 * time.Millisecond
-	start := time.Now()
-	_, err := client(t, sc.server(t), timing).Do(context.Background(), rerankRequest(t))
-	if err == nil || err.Error() != "bridge rerank: no result within 80ms (status running); cancel was requested" {
-		t.Fatalf("error %v", err)
-	}
-	if time.Since(start) > 2*time.Second {
-		t.Error("the deadline was not kept")
-	}
-	if len(cancelled) != 1 || cancelled[0] != jobOne {
-		t.Errorf("cancelled %v", cancelled)
-	}
+	synctest.Test(t, func(t *testing.T) {
+		var cancelled []string
+		sc := accepted(TaskRerank, rerankResult, 1<<30)
+		sc.cancel = func(id string) { cancelled = append(cancelled, id) }
+		timing := quick
+		timing.Deadline = 80 * time.Millisecond
+		timing.Poll = 5 * time.Millisecond
+		start := time.Now()
+		c, _ := piped(t, sc.handler(), timing)
+		_, err := c.Do(context.Background(), rerankRequest(t))
+		if err == nil || err.Error() != "bridge rerank: no result within 80ms (status running); cancel was requested" {
+			t.Fatalf("error %v", err)
+		}
+		if time.Since(start) != timing.Deadline {
+			t.Errorf("the job ended after %v", time.Since(start))
+		}
+		if len(cancelled) != 1 || cancelled[0] != jobOne {
+			t.Errorf("cancelled %v", cancelled)
+		}
+	})
 }
 
 func TestStoppingTheRunCancelsTheJobAndReturnsTheContextsError(t *testing.T) {
@@ -483,15 +548,20 @@ func TestBridgeThatIsDownOrSlowToAnswerFails(t *testing.T) {
 		t.Fatalf("error %v", err)
 	}
 	// A bridge that takes a request and never answers.
-	hold := make(chan struct{})
-	slow := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { <-hold }))
-	t.Cleanup(func() { close(hold); slow.Close() })
-	timing := quick
-	timing.Deadline = 50 * time.Millisecond
-	_, err = client(t, slow, timing).Do(context.Background(), rerankRequest(t))
-	if err == nil || err.Error() != "bridge rerank: no result within 50ms (the submission's outcome is unknown)" {
-		t.Fatalf("error %v", err)
-	}
+	synctest.Test(t, func(t *testing.T) {
+		hold := make(chan struct{})
+		t.Cleanup(func() { close(hold) })
+		timing := quick
+		timing.Deadline = 50 * time.Millisecond
+		c, _ := piped(t, http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+			io.Copy(io.Discard, r.Body)
+			<-hold
+		}), timing)
+		_, err := c.Do(context.Background(), rerankRequest(t))
+		if err == nil || err.Error() != "bridge rerank: no result within 50ms (the submission's outcome is unknown)" {
+			t.Fatalf("error %v", err)
+		}
+	})
 }
 
 func TestResponseBeyondTheCapIsRefused(t *testing.T) {
@@ -1099,31 +1169,35 @@ func TestHTTPSIsNotHeldToLoopback(t *testing.T) {
 }
 
 func TestRetryAfterBeyondTheTimeLeftFailsAtOnceWithItsStatus(t *testing.T) {
-	sc := &script{post: func(int, []byte) (int, http.Header, string) {
-		return 429, http.Header{"Retry-After": {"120"}}, `{"error":{"code":"capacity_exceeded","message":"x"}}`
-	}}
-	timing := quick
-	timing.Deadline = 300 * time.Millisecond
-	// Two minutes of Retry-After in units of a second: beyond what is left.
-	timing.RetryUnit = time.Second
-	start := time.Now()
-	_, err := client(t, sc.server(t), timing).Do(context.Background(), rerankRequest(t))
-	if err == nil || err.Error() != "bridge rerank: HTTP 429 (capacity_exceeded)" || time.Since(start) > 250*time.Millisecond || sc.posts != 1 {
-		t.Fatalf("error %v after %v, %d posts", err, time.Since(start), sc.posts)
-	}
-	// The same after one wait that did fit.
-	sc = &script{post: func(n int, _ []byte) (int, http.Header, string) {
-		after := "1"
-		if n > 1 {
-			after = "3600"
+	synctest.Test(t, func(t *testing.T) {
+		sc := &script{post: func(int, []byte) (int, http.Header, string) {
+			return 429, http.Header{"Retry-After": {"120"}}, `{"error":{"code":"capacity_exceeded","message":"x"}}`
+		}}
+		timing := quick
+		timing.Deadline = 300 * time.Millisecond
+		// Two minutes of Retry-After in units of a second: beyond what is left.
+		timing.RetryUnit = time.Second
+		start := time.Now()
+		c, _ := piped(t, sc.handler(), timing)
+		_, err := c.Do(context.Background(), rerankRequest(t))
+		if err == nil || err.Error() != "bridge rerank: HTTP 429 (capacity_exceeded)" || time.Since(start) != 0 || sc.posts != 1 {
+			t.Fatalf("error %v after %v, %d posts", err, time.Since(start), sc.posts)
 		}
-		return 503, http.Header{"Retry-After": {after}}, `{"error":{"code":"draining","message":"x"}}`
-	}}
-	timing.RetryUnit = 10 * time.Millisecond
-	_, err = client(t, sc.server(t), timing).Do(context.Background(), rerankRequest(t))
-	if err == nil || err.Error() != "bridge rerank: HTTP 503 (draining) after 1 retries" || sc.posts != 2 {
-		t.Fatalf("error %v, %d posts", err, sc.posts)
-	}
+		// The same after one wait that did fit.
+		sc = &script{post: func(n int, _ []byte) (int, http.Header, string) {
+			after := "1"
+			if n > 1 {
+				after = "3600"
+			}
+			return 503, http.Header{"Retry-After": {after}}, `{"error":{"code":"draining","message":"x"}}`
+		}}
+		timing.RetryUnit = 10 * time.Millisecond
+		c, _ = piped(t, sc.handler(), timing)
+		_, err = c.Do(context.Background(), rerankRequest(t))
+		if err == nil || err.Error() != "bridge rerank: HTTP 503 (draining) after 1 retries" || sc.posts != 2 {
+			t.Fatalf("error %v, %d posts", err, sc.posts)
+		}
+	})
 }
 
 func TestRetryAfterOfMoreThanThreeHundredSecondsIsHonoured(t *testing.T) {
@@ -1150,90 +1224,99 @@ func TestRetryAfterOfMoreThanThreeHundredSecondsIsHonoured(t *testing.T) {
 }
 
 func TestBusyBridgeUntilTheDeadlineKeepsItsStatusAndClaimsNoCancel(t *testing.T) {
-	var cancels int
-	sc := &script{post: func(int, []byte) (int, http.Header, string) {
-		return 429, http.Header{"Retry-After": {"1"}}, `{"error":{"code":"capacity_exceeded","message":"x"}}`
-	}, cancel: func(string) { cancels++ }}
-	timing := quick
-	timing.Retries = 1000
-	timing.RetryUnit = 20 * time.Millisecond
-	timing.Deadline = 100 * time.Millisecond
-	_, err := client(t, sc.server(t), timing).Do(context.Background(), rerankRequest(t))
-	// The wait that no longer fits is not slept: the bridge's own answer is the error.
-	if err == nil || !strings.HasPrefix(err.Error(), "bridge rerank: HTTP 429 (capacity_exceeded) after ") || cancels != 0 {
-		t.Fatalf("error %v, %d cancels", err, cancels)
-	}
-	// A submission that then hangs until the deadline: it was written and not answered, so its outcome is unknown; the status of the last answer is still in the error, and no cancel is claimed, for there is no job id.
-	var posts int
-	hang := &script{post: func(int, []byte) (int, http.Header, string) {
-		posts++
-		if posts == 1 {
+	synctest.Test(t, func(t *testing.T) {
+		var cancels int
+		sc := &script{post: func(int, []byte) (int, http.Header, string) {
 			return 429, http.Header{"Retry-After": {"1"}}, `{"error":{"code":"capacity_exceeded","message":"x"}}`
+		}, cancel: func(string) { cancels++ }}
+		timing := quick
+		timing.Retries = 1000
+		timing.RetryUnit = 20 * time.Millisecond
+		timing.Deadline = 110 * time.Millisecond
+		c, _ := piped(t, sc.handler(), timing)
+		_, err := c.Do(context.Background(), rerankRequest(t))
+		// The wait that no longer fits is not slept: the bridge's own answer is the error.
+		if err == nil || err.Error() != "bridge rerank: HTTP 429 (capacity_exceeded) after 5 retries" || cancels != 0 {
+			t.Fatalf("error %v, %d cancels", err, cancels)
 		}
-		time.Sleep(300 * time.Millisecond)
-		return 202, nil, jobText(jobOne, TaskRerank, "queued", "", "")
-	}, cancel: func(string) { cancels++ }}
-	timing.Retries = 3
-	timing.RetryUnit = 5 * time.Millisecond
-	_, err = client(t, hang.server(t), timing).Do(context.Background(), rerankRequest(t))
-	want := "bridge rerank: no result within 100ms (the submission's outcome is unknown, last HTTP status 429)"
-	if err == nil || err.Error() != want || cancels != 0 {
-		t.Fatalf("error %v, %d cancels, want %q", err, cancels, want)
-	}
+		// A submission that then hangs until the deadline: it was written and not answered, so its outcome is unknown; the status of the last answer is still in the error, and no cancel is claimed, for there is no job id.
+		var posts int
+		hang := &script{post: func(int, []byte) (int, http.Header, string) {
+			posts++
+			if posts == 1 {
+				return 429, http.Header{"Retry-After": {"1"}}, `{"error":{"code":"capacity_exceeded","message":"x"}}`
+			}
+			time.Sleep(300 * time.Millisecond)
+			return 202, nil, jobText(jobOne, TaskRerank, "queued", "", "")
+		}, cancel: func(string) { cancels++ }}
+		timing.Retries = 3
+		timing.RetryUnit = 5 * time.Millisecond
+		c, _ = piped(t, hang.handler(), timing)
+		_, err = c.Do(context.Background(), rerankRequest(t))
+		want := "bridge rerank: no result within 110ms (the submission's outcome is unknown, last HTTP status 429)"
+		if err == nil || err.Error() != want || cancels != 0 {
+			t.Fatalf("error %v, %d cancels, want %q", err, cancels, want)
+		}
+	})
 }
 
 func TestPollFailureKeepsItsStatusWhateverTheCancelTakes(t *testing.T) {
-	var mu sync.Mutex
-	var cancels []string
-	sc := accepted(TaskRerank, rerankResult, 1<<30)
-	sc.get = func(n int, id string) (int, http.Header, string) {
-		if n > 1 {
-			return 502, nil, leakText
+	synctest.Test(t, func(t *testing.T) {
+		var mu sync.Mutex
+		var cancels []string
+		sc := accepted(TaskRerank, rerankResult, 1<<30)
+		sc.get = func(n int, id string) (int, http.Header, string) {
+			if n > 1 {
+				return 502, nil, leakText
+			}
+			return 200, nil, jobText(id, TaskRerank, "running", "", "")
 		}
-		return 200, nil, jobText(id, TaskRerank, "running", "", "")
-	}
-	// The cancel outlasts the job's deadline.
-	sc.cancel = func(id string) {
+		// The cancel outlasts the job's deadline.
+		sc.cancel = func(id string) {
+			mu.Lock()
+			cancels = append(cancels, id)
+			mu.Unlock()
+			time.Sleep(300 * time.Millisecond)
+		}
+		timing := quick
+		timing.Deadline = 150 * time.Millisecond
+		c, _ := piped(t, sc.handler(), timing)
+		c.cancelWait = time.Second
+		start := time.Now()
+		_, err := c.Do(context.Background(), rerankRequest(t))
 		mu.Lock()
-		cancels = append(cancels, id)
-		mu.Unlock()
-		time.Sleep(300 * time.Millisecond)
-	}
-	timing := quick
-	timing.Deadline = 150 * time.Millisecond
-	c := client(t, sc.server(t), timing)
-	c.cancelWait = time.Second
-	start := time.Now()
-	_, err := c.Do(context.Background(), rerankRequest(t))
-	mu.Lock()
-	defer mu.Unlock()
-	if err == nil || err.Error() != "bridge rerank: HTTP 502" || len(cancels) != 1 || cancels[0] != jobOne {
-		t.Fatalf("error %v, cancels %v", err, cancels)
-	}
-	if time.Since(start) < 250*time.Millisecond {
-		t.Errorf("the cancel did not take its time: %v", time.Since(start))
-	}
+		defer mu.Unlock()
+		if err == nil || err.Error() != "bridge rerank: HTTP 502" || len(cancels) != 1 || cancels[0] != jobOne {
+			t.Fatalf("error %v, cancels %v", err, cancels)
+		}
+		if time.Since(start) < 300*time.Millisecond {
+			t.Errorf("the cancel did not take its time: %v", time.Since(start))
+		}
+	})
 }
 
 func TestCancelThatNeverAnswersDoesNotHoldTheRunUp(t *testing.T) {
-	sc := accepted(TaskRerank, rerankResult, 1<<30)
-	sc.cancel = func(string) { time.Sleep(2 * time.Second) }
-	timing := quick
-	timing.Deadline = 60 * time.Millisecond
-	c := client(t, sc.server(t), timing)
-	c.cancelWait = 100 * time.Millisecond
-	start := time.Now()
-	_, err := c.Do(context.Background(), rerankRequest(t))
-	if err == nil || err.Error() != "bridge rerank: no result within 60ms (status running); cancel was requested" || time.Since(start) > time.Second {
-		t.Fatalf("error %v after %v", err, time.Since(start))
-	}
+	synctest.Test(t, func(t *testing.T) {
+		sc := accepted(TaskRerank, rerankResult, 1<<30)
+		sc.cancel = func(string) { time.Sleep(2 * time.Second) }
+		timing := quick
+		timing.Deadline = 60 * time.Millisecond
+		c, _ := piped(t, sc.handler(), timing)
+		c.cancelWait = 100 * time.Millisecond
+		start := time.Now()
+		_, err := c.Do(context.Background(), rerankRequest(t))
+		if err == nil || err.Error() != "bridge rerank: no result within 60ms (status running); cancel was requested" || time.Since(start) != timing.Deadline+c.cancelWait {
+			t.Fatalf("error %v after %v", err, time.Since(start))
+		}
+	})
 }
 
 // stalling is a bridge that sends the headers of its answer and then nothing of the body until the test ends.
-func stalling(t *testing.T, status int, extra http.Header, cancels *int32) *httptest.Server {
+func stalling(t *testing.T, status int, extra http.Header, cancels *int32) http.Handler {
 	t.Helper()
 	release := make(chan struct{})
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	t.Cleanup(func() { close(release) })
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		// The submission is read in full before the answer starts.
 		io.Copy(io.Discard, r.Body)
 		if strings.HasSuffix(r.URL.Path, "/cancel") {
@@ -1245,34 +1328,38 @@ func stalling(t *testing.T, status int, extra http.Header, cancels *int32) *http
 		w.WriteHeader(status)
 		w.(http.Flusher).Flush()
 		<-release
-	}))
-	t.Cleanup(func() { close(release); srv.Close() })
-	return srv
+	})
 }
 
 func TestStatusOfAnAnswerWhoseBodyStallsIsStillReported(t *testing.T) {
-	var cancels int32
-	srv := stalling(t, 429, http.Header{"Retry-After": {"1"}}, &cancels)
-	timing := quick
-	timing.Deadline = 150 * time.Millisecond
-	_, err := client(t, srv, timing).Do(context.Background(), rerankRequest(t))
-	// A refusal is a refusal, whatever became of the rest of it: no doubt about the submission, nothing to cancel.
-	want := "bridge rerank: no result within 150ms (status not submitted, last HTTP status 429)"
-	if err == nil || err.Error() != want || atomic.LoadInt32(&cancels) != 0 {
-		t.Fatalf("error %v, %d cancels, want %q", err, cancels, want)
-	}
+	synctest.Test(t, func(t *testing.T) {
+		var cancels int32
+		bridge := stalling(t, 429, http.Header{"Retry-After": {"1"}}, &cancels)
+		timing := quick
+		timing.Deadline = 150 * time.Millisecond
+		c, _ := piped(t, bridge, timing)
+		_, err := c.Do(context.Background(), rerankRequest(t))
+		// A refusal is a refusal, whatever became of the rest of it: no doubt about the submission, nothing to cancel.
+		want := "bridge rerank: no result within 150ms (status not submitted, last HTTP status 429)"
+		if err == nil || err.Error() != want || atomic.LoadInt32(&cancels) != 0 {
+			t.Fatalf("error %v, %d cancels, want %q", err, cancels, want)
+		}
+	})
 }
 
 func TestAcceptedSubmissionWhoseBodyNeverComesIsOfUnknownOutcome(t *testing.T) {
-	var cancels int32
-	srv := stalling(t, 202, nil, &cancels)
-	timing := quick
-	timing.Deadline = 150 * time.Millisecond
-	_, err := client(t, srv, timing).Do(context.Background(), rerankRequest(t))
-	want := "bridge rerank: no result within 150ms (the submission's outcome is unknown, last HTTP status 202)"
-	if err == nil || err.Error() != want || atomic.LoadInt32(&cancels) != 0 {
-		t.Fatalf("error %v, %d cancels, want %q", err, cancels, want)
-	}
+	synctest.Test(t, func(t *testing.T) {
+		var cancels int32
+		bridge := stalling(t, 202, nil, &cancels)
+		timing := quick
+		timing.Deadline = 150 * time.Millisecond
+		c, _ := piped(t, bridge, timing)
+		_, err := c.Do(context.Background(), rerankRequest(t))
+		want := "bridge rerank: no result within 150ms (the submission's outcome is unknown, last HTTP status 202)"
+		if err == nil || err.Error() != want || atomic.LoadInt32(&cancels) != 0 {
+			t.Fatalf("error %v, %d cancels, want %q", err, cancels, want)
+		}
+	})
 }
 
 func TestAnswerThatIsCutOffOrTooLargeKeepsItsStatus(t *testing.T) {
@@ -1298,29 +1385,32 @@ func TestAnswerThatIsCutOffOrTooLargeKeepsItsStatus(t *testing.T) {
 }
 
 func TestCancelThatCannotBeSentIsReportedAsAttemptedOnly(t *testing.T) {
-	release := make(chan struct{})
-	var srv *httptest.Server
-	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch {
-		case r.Method == http.MethodPost && r.URL.Path == "/v1/jobs":
-			w.WriteHeader(http.StatusAccepted)
-			io.WriteString(w, jobText(jobOne, TaskRerank, "queued", "", ""))
-		default:
-			// The first poll takes the bridge's door away and never answers: the cancel will find no one to talk to.
-			srv.Listener.Close()
-			<-release
+	synctest.Test(t, func(t *testing.T) {
+		release := make(chan struct{})
+		t.Cleanup(func() { close(release) })
+		var door *pipes
+		bridge := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			switch {
+			case r.Method == http.MethodPost && r.URL.Path == "/v1/jobs":
+				w.WriteHeader(http.StatusAccepted)
+				io.WriteString(w, jobText(jobOne, TaskRerank, "queued", "", ""))
+			default:
+				// The first poll takes the bridge's door away and never answers: the cancel will find no one to talk to.
+				door.Close()
+				<-release
+			}
+		})
+		timing := quick
+		timing.Deadline = 150 * time.Millisecond
+		c, listener := piped(t, bridge, timing)
+		door = listener
+		c.cancelWait = 200 * time.Millisecond
+		_, err := c.Do(context.Background(), rerankRequest(t))
+		want := "bridge rerank: no result within 150ms (status queued); a cancel was attempted"
+		if err == nil || err.Error() != want {
+			t.Fatalf("error %v, want %q", err, want)
 		}
-	}))
-	t.Cleanup(func() { close(release); srv.Close() })
-	timing := quick
-	timing.Deadline = 150 * time.Millisecond
-	c := client(t, srv, timing)
-	c.cancelWait = 200 * time.Millisecond
-	_, err := c.Do(context.Background(), rerankRequest(t))
-	want := "bridge rerank: no result within 150ms (status queued); a cancel was attempted"
-	if err == nil || err.Error() != want {
-		t.Fatalf("error %v, want %q", err, want)
-	}
+	})
 }
 
 func TestSubmissionRefusedBeforeItWasWrittenIsNotUnknown(t *testing.T) {
@@ -1356,15 +1446,18 @@ func TestAnswerToASubmissionThatIsNoUsableJobHasAnUnknownOutcome(t *testing.T) {
 func TestGatewayAnswerWhoseBodyStallsAfterTheSubmissionWasReadHasAnUnknownOutcome(t *testing.T) {
 	for _, status := range []int{500, 502, 504} {
 		t.Run(fmt.Sprint(status), func(t *testing.T) {
-			var cancels int32
-			srv := stalling(t, status, nil, &cancels)
-			timing := quick
-			timing.Deadline = 150 * time.Millisecond
-			_, err := client(t, srv, timing).Do(context.Background(), rerankRequest(t))
-			want := fmt.Sprintf("bridge rerank: no result within 150ms (the submission's outcome is unknown, last HTTP status %d)", status)
-			if err == nil || err.Error() != want || atomic.LoadInt32(&cancels) != 0 {
-				t.Fatalf("error %v, %d cancels, want %q", err, cancels, want)
-			}
+			synctest.Test(t, func(t *testing.T) {
+				var cancels int32
+				bridge := stalling(t, status, nil, &cancels)
+				timing := quick
+				timing.Deadline = 150 * time.Millisecond
+				c, _ := piped(t, bridge, timing)
+				_, err := c.Do(context.Background(), rerankRequest(t))
+				want := fmt.Sprintf("bridge rerank: no result within 150ms (the submission's outcome is unknown, last HTTP status %d)", status)
+				if err == nil || err.Error() != want || atomic.LoadInt32(&cancels) != 0 {
+					t.Fatalf("error %v, %d cancels, want %q", err, cancels, want)
+				}
+			})
 		})
 	}
 	// Cut off and not stalled: the same words, with the status.
@@ -1390,15 +1483,18 @@ func TestGatewayAnswerWhoseBodyStallsAfterTheSubmissionWasReadHasAnUnknownOutcom
 func TestRefusalByTheBridgeWhoseBodyStallsIsStillNotSubmitted(t *testing.T) {
 	for _, status := range []int{400, 401, 404, 413, 429, 503} {
 		t.Run(fmt.Sprint(status), func(t *testing.T) {
-			var cancels int32
-			srv := stalling(t, status, nil, &cancels)
-			timing := quick
-			timing.Deadline = 150 * time.Millisecond
-			_, err := client(t, srv, timing).Do(context.Background(), rerankRequest(t))
-			want := fmt.Sprintf("bridge rerank: no result within 150ms (status not submitted, last HTTP status %d)", status)
-			if err == nil || err.Error() != want || atomic.LoadInt32(&cancels) != 0 {
-				t.Fatalf("error %v, %d cancels, want %q", err, cancels, want)
-			}
+			synctest.Test(t, func(t *testing.T) {
+				var cancels int32
+				bridge := stalling(t, status, nil, &cancels)
+				timing := quick
+				timing.Deadline = 150 * time.Millisecond
+				c, _ := piped(t, bridge, timing)
+				_, err := c.Do(context.Background(), rerankRequest(t))
+				want := fmt.Sprintf("bridge rerank: no result within 150ms (status not submitted, last HTTP status %d)", status)
+				if err == nil || err.Error() != want || atomic.LoadInt32(&cancels) != 0 {
+					t.Fatalf("error %v, %d cancels, want %q", err, cancels, want)
+				}
+			})
 		})
 	}
 }
