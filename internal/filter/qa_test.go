@@ -17,28 +17,49 @@ const marker = "OSPREY-MARKER-2290"
 var door = &corpus.Document{ID: "door", Text: "The red door opens at nine. " + marker + " It closes at five."}
 
 func TestGrounded(t *testing.T) {
+	const notIn = `the quote is not in document "door"`
+	// exact is the reason for a dataset already written, where only the document's own bytes pass.
 	cases := []struct {
 		name  string
 		quote string
 		want  string
+		exact string
 	}{
-		{"a passage of the document", "The red door opens at nine.", ""},
-		{"the whole document", door.Text, ""},
-		{"one character", "n", ""},
-		{"other capitals", "the red door opens at nine.", `the quote is not in document "door"`},
-		{"other spacing", "The red door  opens at nine.", `the quote is not in document "door"`},
-		{"a paraphrase", "The red door opens at nine o'clock.", `the quote is not in document "door"`},
-		{"two passages joined", "The red door opens at nine. It closes at five.", `the quote is not in document "door"`},
+		{"a passage of the document", "The red door opens at nine.", "", ""},
+		{"the whole document", door.Text, "", ""},
+		{"one character", "n", "", ""},
+		{"other spacing", "The red door  opens at nine.", "", notIn},
+		{"a line break for a space, and white space around", "\tThe red door opens\nat nine. ", "", notIn},
+		{"other marks", "The red door \u2014 so the sign says \u2014 opens at \u201cnine\u201d", notIn, notIn},
+		{"other capitals", "the red door opens at nine.", notIn, notIn},
+		{"a paraphrase", "The red door opens at nine o'clock.", notIn, notIn},
+		{"two passages joined", "The red door opens at nine. It closes at five.", notIn, notIn},
+		{"only white space, not as the document has it", " \n", notIn, notIn},
 	}
 	for _, tc := range cases {
 		reply := string(qa.Record{Answerable: true, DocumentIDs: []string{"x"}, Reply: qa.Reply{Question: "When?", Answer: "At nine.", Quote: tc.quote}}.Line())
-		got, err := Grounded{}.Check(context.Background(), Record{Content: reply, FinishReason: "stop", Document: door})
-		if err != nil || got != tc.want {
-			t.Errorf("%s: reason %q, %v; want %q", tc.name, got, err, tc.want)
+		for _, g := range []Grounded{{}, {Exact: true}} {
+			want := tc.want
+			if g.Exact {
+				want = tc.exact
+			}
+			got, err := g.Check(context.Background(), Record{Content: reply, FinishReason: "stop", Document: door})
+			if err != nil || got != want {
+				t.Errorf("%s, exact %v: reason %q, %v; want %q", tc.name, g.Exact, got, err, want)
+			}
+			if strings.Contains(got, marker) || (want != "" && strings.Contains(got, tc.quote)) {
+				t.Errorf("%s, exact %v: the reason repeats the document or the quote: %q", tc.name, g.Exact, got)
+			}
 		}
-		if strings.Contains(got, marker) || (tc.want != "" && strings.Contains(got, tc.quote)) {
-			t.Errorf("%s: the reason repeats the document or the quote: %q", tc.name, got)
-		}
+	}
+	// The marks of a document are equal to the plain ones of a quote, for a run and not for a dataset already written.
+	sign := &corpus.Document{ID: "sign", Text: "The sign says \u201cback soon\u201d \u2013 in chalk."}
+	plain := `{"question":"What?","answer":"Back soon.","quote":"says \"back soon\" - in chalk"}`
+	if got, err := (Grounded{}).Check(context.Background(), Record{Content: plain, Document: sign}); err != nil || got != "" {
+		t.Errorf("plain marks for the document's: %q, %v", got, err)
+	}
+	if got, err := (Grounded{Exact: true}).Check(context.Background(), Record{Content: plain, Document: sign}); err != nil || got != `the quote is not in document "sign"` {
+		t.Errorf("plain marks for the document's, in a dataset already written: %q, %v", got, err)
 	}
 	// A quote spelled with escapes is compared by its value.
 	escaped := `{"question":"When?","answer":"At nine.","quote":"The red d\u006for opens"}`

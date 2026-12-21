@@ -350,8 +350,8 @@ func (p *pass) scan() ([]judged, error) {
 func (p *pass) scanData() ([]judged, error) {
 	source, matches := p.in.Checked(dataset.DataFile)
 	reader := bufio.NewReader(source)
-	// Again, as the run did: the quote is in the document, and no earlier record asks the question.
-	accepts := filter.NewChain(filter.Grounded{}, filter.NewDuplicate())
+	// Again, as the run did, but on what it stored: the quote is in the document byte for byte, and no earlier record asks the question.
+	accepts := filter.NewChain(filter.Grounded{Exact: true}, filter.NewDuplicate())
 	var records []judged
 	offset, last := int64(0), -1
 	for number := 1; ; number++ {

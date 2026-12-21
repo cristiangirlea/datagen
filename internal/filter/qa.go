@@ -15,20 +15,27 @@ import (
 	"github.com/cristiangirlea/datagen/internal/schema"
 )
 
-// Grounded rejects an answerable qa record whose quote is not in its document, byte for byte. Its place is after the schema filter.
-type Grounded struct{}
+// Grounded rejects an answerable qa record whose quote is not a passage of its document: there byte for byte, or reading the same once white space, dashes and quotation marks are spelled one way (qa.Passage). Its place is after the schema filter.
+type Grounded struct {
+	// Exact is for a dataset already written: a run stored the document's own bytes, so there the quote must be in the document byte for byte.
+	Exact bool
+}
 
 func (Grounded) Name() string { return "grounded" }
 
 // Applies: an unanswerable record quotes nothing.
 func (Grounded) Applies(r Record) bool { return r.Document != nil }
 
-func (Grounded) Check(_ context.Context, r Record) (string, error) {
+func (g Grounded) Check(_ context.Context, r Record) (string, error) {
 	reply, err := qa.ParseReply(r.Content)
 	if err != nil {
 		return "", err
 	}
-	if !strings.Contains(r.Document.Text, reply.Quote) {
+	found := strings.Contains(r.Document.Text, reply.Quote)
+	if !g.Exact {
+		_, found = qa.Passage(r.Document.Text, reply.Quote)
+	}
+	if !found {
 		return notQuotedIn(r.Document.ID), nil
 	}
 	return "", nil
