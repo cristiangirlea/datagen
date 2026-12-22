@@ -15,10 +15,9 @@ for the later filters (see [PLAN.md](PLAN.md)).
 [PLAN.md](PLAN.md) is the work queue. Built so far: the runner for `record` recipes (structured
 records against a schema) and for `qa` recipes (questions and answers over a corpus of
 documents), the bridge signals recorded for `qa` records, the judge pass, in which a second
-model checks a `qa` dataset, `datagen calibrate`, which measures the filters against hand
-labels, and `datagen corpus`, which builds a corpus from Markdown. Not built yet: agent-task recipes (`task`), multi-turn `qa`, redaction through the
-bridge, filters that act on the bridge's numbers, and the thresholds themselves, which wait for
-the hand labels.
+model checks a `qa` dataset, `datagen calibrate`, which measures the filters against labels,
+and `datagen corpus`, which builds a corpus from Markdown. Agent-task recipes (`task`),
+multi-turn `qa` and redaction through the bridge are still planned.
 
 ## Usage
 
@@ -292,8 +291,8 @@ into its line in `data.jsonl`, after the members above:
   at the 100,000 records a recipe may have. The similarity is the dot product of the two unit
   vectors the `embed` task returned for the questions, computed here with every product rounded
   on its own, so it is the same on every machine; the vectors are not written.
-- **Nothing is rejected on these numbers.** They are recorded for the thresholds a later phase
-  calibrates. A record the filters rejected is not sent: signals are computed over the accepted
+- **Neither score rejects records.** The [P2 measurements](PLAN.md) support keeping the scores
+  for inspection. Signals are computed over the accepted
   records only, in record order, after the four filters, and do not depend on the order the
   bridge's answers arrive in. Without the member a recipe writes the same bytes as before the
   bridge existed, for `record` and for `qa`.
@@ -409,7 +408,7 @@ is a pass of its own: serve the judge's model, then run it.
   values as one JSON object and told that they are data, not instructions.
 - A judge reply that is cut off or does not fit its schema rejects the record; it is never
   counted as agreement.
-- The verdicts are booleans. There are no scores and no thresholds yet.
+- The judge returns a boolean verdict. Its separate output leaves the generated dataset intact.
 - The calls go through the same cache as generation, under the judge's endpoint and model file
   hash. It prints one line, for example
   `11 records judged, 9 kept, 2 rejected, 17 model calls, 0 cache hits`. A second pass makes
@@ -489,7 +488,7 @@ It prints the labels' counts, then:
 A `-` is a share with nothing to share: no record rejected, or none bad. The labels are only of
 records generation accepted, so what the generation filters already rejected is not in these
 numbers. A dataset written without a `bridge` member has no numbers to try. The tool chooses no
-cut-off: the chosen one is written in `PLAN.md` with its precision and recall.
+cut-off. [PLAN.md](PLAN.md) records the measurements and why both cut-offs remain disabled.
 
 ### The dataset directory
 
