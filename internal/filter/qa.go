@@ -15,7 +15,7 @@ import (
 	"github.com/cristiangirlea/datagen/internal/schema"
 )
 
-// Grounded rejects an answerable qa record whose quote is not a passage of its document: there byte for byte, or reading the same once white space, dashes and quotation marks are spelled one way (qa.Passage). Its place is after the schema filter.
+// Grounded rejects an answerable qa record whose quote is not a passage of its document: there byte for byte, or reading the same once white space, dashes and quotation marks are spelled one way and Markdown marks are left out (qa.Passage). Its place is after the schema filter.
 type Grounded struct {
 	// Exact is for a dataset already written: a run stored the document's own bytes, so there the quote must be in the document byte for byte.
 	Exact bool
