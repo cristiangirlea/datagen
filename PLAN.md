@@ -10,7 +10,7 @@ Several projects need data that does not exist yet and is tedious to write by ha
 
 | Consumer | What it needs |
 |---|---|
-| `php-python-ai-bridge` | Question/answer pairs grounded in a corpus, to measure retrieval (recall@k of `embed` + `rerank`). It has no retrieval evals today. |
+| `php-python-ai-bridge` | Questions paired with their source documents to measure recall@k before and after reranking. |
 | `hrn-evals` | Agent tasks with gates, more than the three hand-written ones, including tasks over a realistic app instead of toy fixtures. |
 | an invoicing app | Invoices per country (RO e-Factura, UK MTD) with valid structure, for tests and demos. |
 | a job-search app | Job postings and candidate profiles for matching and scoring tests, without real people's data. |
@@ -245,7 +245,22 @@ recipe ─► source ─► sample (seeded) ─► generate (schema-constrained)
   a run keeps stopping on a longer one, which is then the recipe author's error.
 
 ### [ ] P3: the consumers
-- Bridge: a retrieval eval (recall@k for `embed`, then `embed` + `rerank`) built from P2 output.
+- [x] Bridge [source retrieval evaluation](https://github.com/cristiangirlea/php-python-ai-bridge/blob/f2ece843bd2b397bc429bb8628f936ee63cde9e1/docs/testing.md#source-retrieval-for-generated-questions)
+  on the P2 generation output before the judge pass. Of 311 accepted questions, 239 had a
+  reference document and 72 had none. Only the 239 count toward recall. The local ONNX run
+  searched all 400 documents with `embed`, then reranked the first 20 per question. The source
+  appeared in 219 shortlists. The other 20 questions count as misses in both columns.
+
+  | Source hits out of 239 | Embed | Embed then rerank |
+  | --- | ---: | ---: |
+  | Top 1 | 119 | 153 |
+  | Top 5 | 183 | 207 |
+  | Top 10 | 204 | 217 |
+
+  The bridge's [CI tests](https://github.com/cristiangirlea/php-python-ai-bridge/blob/f2ece843bd2b397bc429bb8628f936ee63cde9e1/tests/python/test_retrieval_measure.py)
+  generate a small dataset at runtime and check scoring and the offline worker. The full
+  ONNX comparison is informational. A different document that answers the question receives
+  no credit in this measure.
 - `task` recipes: an `hrn-evals` suite over a realistic app, gated by its tests.
 - `record` recipes: invoices (gated by an invoicing app's own validation), job postings.
 - Multi-turn `qa`.
