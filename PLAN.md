@@ -11,7 +11,7 @@ Several projects need data that does not exist yet and is tedious to write by ha
 | Consumer | What it needs |
 |---|---|
 | `php-python-ai-bridge` | Questions paired with their source documents to measure recall@k before and after reranking. |
-| `hrn-evals` | Agent tasks with gates, more than the three hand-written ones, including tasks over a realistic app instead of toy fixtures. |
+| `hrn-evals` | Generated coding scenarios with test gates for a realistic application, alongside the existing hand-written suites. |
 | an invoicing app | Invoices per country (RO e-Factura, UK MTD) with valid structure, for tests and demos. |
 | a job-search app | Job postings and candidate profiles for matching and scoring tests, without real people's data. |
 
@@ -261,7 +261,9 @@ recipe ─► source ─► sample (seeded) ─► generate (schema-constrained)
   generate a small dataset at runtime and check scoring and the offline worker. The full
   ONNX comparison is informational. A different document that answers the question receives
   no credit in this measure.
-- `task` recipes: an `hrn-evals` suite over a realistic app, gated by its tests.
+- `task` recipes support one generated scenario per fixed ID, requirement and gate. The
+  [booking recipe](examples/docks.json) covers cancellation, rescheduling, availability and
+  usage. The consumer still needs to run the generated tasks against its application tests.
 - `record` recipes: invoices (gated by an invoicing app's own validation), job postings.
 - Multi-turn `qa`.
 - **Done when:** each consumer runs its new eval or tests on generated data in its own CI.

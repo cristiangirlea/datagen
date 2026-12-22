@@ -196,7 +196,7 @@ func TestParseQARefuses(t *testing.T) {
 		{"a field of the judge's model in capitals", swap(t, qaBase, `"id": "judge"`, `"ID": "judge"`), `unknown field "ID"`},
 		{"a field of the judge's sampling in capitals", swap(t, qaBase, `"max_tokens": 16`, `"Max_Tokens": 16`), `unknown field "Max_Tokens"`},
 		{"a member of the judge twice", swap(t, qaBase, `"rubric": "Be strict."`, `"rubric": "Be strict.", "rubric": "Be lenient."`), "$.judge.rubric: duplicate member"},
-		{"kind task", swap(t, qaBase, `"kind": "qa"`, `"kind": "task"`), "kind task is not built yet"},
+		{"qa as task", swap(t, qaBase, `"kind": "qa"`, `"kind": "task"`), "tasks must contain"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

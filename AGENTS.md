@@ -2,7 +2,7 @@
 
 Synthetic data for evals and test fixtures, generated with a local model: question/answer sets
 for retrieval evals, agent tasks for `hrn-evals`, and structured records (invoices, job postings)
-for application tests. **Built so far:** `datagen run` for `record` and `qa` recipes (the cache, the
+for application tests. **Built so far:** `datagen run` for `record`, `task` and `qa` recipes (the cache, the
 write-once dataset directory; bridge signals on `qa` records), `datagen judge`, `datagen calibrate` and `datagen corpus` (a corpus
 from Markdown in sections under the bridge's limit); `PLAN.md` says what is next.
 

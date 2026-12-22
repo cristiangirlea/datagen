@@ -60,6 +60,7 @@ type Recipe struct {
 	Inputs   []map[string]string `json:"inputs"`
 	PerInput *int                `json:"per_input"`
 	Schema   json.RawMessage     `json:"schema"`
+	Tasks    []Task              `json:"tasks"`
 
 	// The members of kind qa; see qa.go.
 	Corpus             string        `json:"corpus"`
@@ -157,6 +158,9 @@ func Parse(data []byte) (*Recipe, error) {
 	}
 	// By presence, not by value: a member written as null is still a member of the file.
 	members, _ := value.(map[string]any)
+	if r.Kind == "task" && !validTaskText(text) {
+		return nil, errors.New("task recipe contains invalid Unicode")
+	}
 	if err := r.validate(members); err != nil {
 		return nil, err
 	}
@@ -202,9 +206,7 @@ func exactNames(value any, fields reflect.Type) error {
 
 func (r *Recipe) validate(members map[string]any) error {
 	switch r.Kind {
-	case "record", "qa":
-	case "task":
-		return fmt.Errorf("kind %s is not built yet", r.Kind)
+	case "record", "qa", "task":
 	case "":
 		return errors.New("kind is missing")
 	default:
@@ -223,6 +225,12 @@ func (r *Recipe) validate(members map[string]any) error {
 	}
 	if err := r.Sampling.validate("sampling"); err != nil {
 		return err
+	}
+	if r.Kind == "task" {
+		return r.validateTasks(members)
+	}
+	if _, set := members["tasks"]; set {
+		return errors.New("tasks is a member of task recipes only")
 	}
 	if r.Kind == "qa" {
 		return r.validateQA(members)
@@ -346,19 +354,26 @@ func cleanEndpoint(raw string) (string, error) {
 
 // Records is the number of records the recipe asks for, each one model call.
 func (r *Recipe) Records() int {
+	if r.Kind == "task" {
+		return len(r.Tasks)
+	}
 	if r.Kind == "qa" {
 		return *r.Count
 	}
 	return len(r.Inputs) * r.perInput
 }
 
-// CompiledSchema is the schema every accepted record of a record recipe matches.
+// CompiledSchema checks the model replies of record and task recipes.
 func (r *Recipe) CompiledSchema() *schema.Schema {
 	return r.compiled
 }
 
 // Prompts fills the placeholders for record i; records run input by input, repetition by repetition.
 func (r *Recipe) Prompts(i int) (system, user string) {
+	if r.Kind == "task" {
+		values := map[string]string{"requirement": r.Tasks[i].Requirement}
+		return fill(r.System, values), fill(r.Prompt, values)
+	}
 	if r.Kind == "qa" {
 		return r.qaPrompts(i)
 	}

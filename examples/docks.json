@@ -1,0 +1,47 @@
+{
+  "kind": "task",
+  "name": "docks",
+  "endpoint": "http://localhost:8081/v1",
+  "model": {
+    "id": "gpt-oss-20b",
+    "file_sha256": "REPLACE-WITH-THE-SHA256-OF-THE-MODEL-FILE"
+  },
+  "sampling": {
+    "temperature": 0.6,
+    "top_p": 0.95,
+    "max_tokens": 384
+  },
+  "seed": 71,
+  "system": "Write just one short user story about an invented warehouse in at most 30 words. Use the form As a dispatcher, I need ... so that ... . Omit implementation details, technical terms, names and numbers.",
+  "prompt": "Write the scenario for this change in the scenario field.\n\n{{requirement}}",
+  "tasks": [
+    {
+      "id": "docks-cancel",
+      "requirement": "Add DELETE /bookings/{id}. Cancel a confirmed booking and return 204 with no body. A repeated cancellation also returns 204. Unknown IDs return 404. Keep the cancelled record in GET /bookings with status \"cancelled\", free its interval for reuse, and leave all other bookings intact. Work only in fixtures/docks/service.go. Preserve existing behavior and concurrent safety. Use only the Go standard library. Do not run git.",
+      "gate": [
+        "go test -count=1 -timeout 30s ./fixtures/docks/ || { echo 'booking service checks failed'; exit 1; }"
+      ]
+    },
+    {
+      "id": "docks-move",
+      "requirement": "Add PUT /bookings/{id} to reschedule a confirmed booking using the same JSON and validation as POST /bookings. Return the updated booking as JSON with 200. Keep its ID. Ignore its old interval when checking overlaps. Unknown IDs return 404, invalid input returns 400 and a conflict returns 409. A failed move changes nothing. A successful move frees the old interval. Work only in fixtures/docks/service.go. Preserve existing behavior and concurrent safety. Use only the Go standard library. Do not run git.",
+      "gate": [
+        "go test -count=1 -timeout 30s ./fixtures/docks/ || { echo 'booking service checks failed'; exit 1; }"
+      ]
+    },
+    {
+      "id": "docks-availability",
+      "requirement": "Add GET /availability?dock=A&duration=30. Return the earliest free interval of exactly the requested whole minutes on that dock within [0,1440), as a JSON object with dock, start and end and status 200. Adjacent intervals are allowed. Return 404 if none fits and 400 for an invalid dock or a missing, non-integer or out-of-range duration (valid range 1 to 1440). Do not create a booking. Work only in fixtures/docks/service.go. Preserve existing behavior and concurrent safety. Use only the Go standard library. Do not run git.",
+      "gate": [
+        "go test -count=1 -timeout 30s ./fixtures/docks/ || { echo 'booking service checks failed'; exit 1; }"
+      ]
+    },
+    {
+      "id": "docks-usage",
+      "requirement": "Add GET /usage?start=60&end=180. Return 200 and a JSON object mapping both dock names to the total confirmed minutes in the requested half-open interval, including zero totals. Clip each booking to the query interval. Return 400 if either bound is missing, non-integer or violates 0 <= start < end <= 1440. Do not change any bookings. Work only in fixtures/docks/service.go. Preserve existing behavior and concurrent safety. Use only the Go standard library. Do not run git.",
+      "gate": [
+        "go test -count=1 -timeout 30s ./fixtures/docks/ || { echo 'booking service checks failed'; exit 1; }"
+      ]
+    }
+  ]
+}
