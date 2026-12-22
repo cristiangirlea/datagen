@@ -31,6 +31,7 @@ func TestGrounded(t *testing.T) {
 		{"other spacing", "The red door  opens at nine.", "", notIn},
 		{"a line break for a space, and white space around", "\tThe red door opens\nat nine. ", "", notIn},
 		{"other marks", "The red door \u2014 so the sign says \u2014 opens at \u201cnine\u201d", notIn, notIn},
+		{"Markdown marks", "The **red** door opens at `nine`.", "", notIn},
 		{"other capitals", "the red door opens at nine.", notIn, notIn},
 		{"a paraphrase", "The red door opens at nine o'clock.", notIn, notIn},
 		{"two passages joined", "The red door opens at nine. It closes at five.", notIn, notIn},

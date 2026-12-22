@@ -185,6 +185,17 @@ recipe ─► source ─► sample (seeded) ─► generate (schema-constrained)
   reasons, manifest and cache keys are unchanged. Measured: over two runs of 20 records with
   gpt-oss-20b the byte-for-byte check rejected 12 and 9 answerable records, of which 9 and 6
   match under this rule. This is still a check of the quote, not a threshold.
+- Delivered since: Markdown marks count for nothing in that comparison, on either side:
+  backticks, asterisks, and a link's brackets and target when the link opens and closes on one
+  line; every word must still be there in order, and underscores, list markers and table bars stay
+  differences. A code fence's info string is a word like any other: telling it from text takes the
+  words around it, every rule tried for that let some quote drop a word of its own, and it would
+  match one record more. Measured on two runs of 360 records with gpt-oss-20b over the bridge's
+  and the harness's documentation: `grounded` rejected 77 and 68
+  answerable records, of which 32 and 28 match under this rule, each with the same letters and
+  digits as its passage. A sentence in the prompt asking the model to keep the marks did not
+  help (34 such rejects became 28, and ten more replies ran past `max_tokens`): the model adds
+  marks as often as it drops them.
 - Still open: the 50 hand labels and the thresholds calibrated on them (a rerank cut-off for
   grounding, a similarity cut-off for dedup), with precision and recall written here; the real
   generation rate of gpt-oss-20b and the judging rate of Gemma 4 26B; a run of both passes against the local models and the real

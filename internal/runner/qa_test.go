@@ -2402,18 +2402,18 @@ func TestRecipeThatIsALinkOutOfItsFolder(t *testing.T) {
 	})
 }
 
-// signDocuments is the corpus of the qa tests with a last sentence in typographic marks and two spaces: text a model rarely copies byte for byte.
+// signDocuments is the corpus of the qa tests with a last sentence in typographic marks, Markdown marks and two spaces: text a model rarely copies byte for byte.
 func signDocuments() []corpus.Document {
 	documents := append([]corpus.Document(nil), qaDocuments...)
 	for i := range documents {
-		documents[i].Text += " The sign says \u201cback  soon\u201d \u2013 in chalk."
+		documents[i].Text += " The **sign** says \u201cback  soon\u201d \u2013 in [chalk](chalk.md), `today`."
 	}
 	return documents
 }
 
-// looselyCopied is a passage as a model copies it: plain marks, other white space, and white space around it.
+// looselyCopied is a passage as a model copies it: plain marks, no Markdown, other white space, and white space around it.
 func looselyCopied(passage string) string {
-	return "\n" + strings.NewReplacer("\u201c", `"`, "\u201d", `"`, "\u2013", "-", "  ", " ", ". ", ".\n").Replace(passage) + " "
+	return "\n" + strings.NewReplacer("\u201c", `"`, "\u201d", `"`, "\u2013", "-", "**", "", "`", "", "[chalk](chalk.md)", "chalk", "  ", " ", ". ", ".\n").Replace(passage) + " "
 }
 
 // copyLoosely gives the space the corpus of signDocuments and a model that quotes the whole document of every answerable record, loosely copied.

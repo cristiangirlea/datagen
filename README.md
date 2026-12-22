@@ -211,12 +211,18 @@ Four filters run, in this order: `complete` and `schema` as for a `record` recip
 `duplicate` (a question that is byte for byte that of an earlier accepted record).
 
 A quote is a passage of the document when it is in the text byte for byte. A model seldom copies
-that exactly, so a quote also counts when it reads the same as a passage under three
+that exactly, so a quote also counts when it reads the same as a passage under four
 equalities and no other: every run of white space is one space, and white space around the
 quote is dropped; the dashes U+2010 to U+2015 and the minus sign U+2212 are `-`; the marks
 U+2018, U+2019, U+201A, U+201B and U+2032 are `'`, and U+201C, U+201D, U+201E, U+201F and
-U+2033 are `"`. Capitals, Markdown marks and `…` for three dots are differences, and a quote
-that is only white space matches nothing unless the text has it as it is. The `quote` written
+U+2033 are `"`; and Markdown marks count for nothing, on either side: a run of backticks, an
+asterisk, and the brackets and target of a link `[text](target)` on one line whose target has no
+white space or brackets and pairs its parentheses. A code fence's info string is a word like any
+other: a quote that adds or leaves out the `sh` of a fence is another text. Every word must
+still be there, in the same order; the first and the last may be part of a longer word of the
+document, as in a byte-for-byte match. Capitals, `…` for three dots, underscores, list markers and
+table bars are differences, and a quote that is only white space or marks matches nothing unless
+the text has it as it is. The `quote` written
 to `data.jsonl` is then the first such passage in the document's own bytes, not the model's
 spelling of it (the reply as the model wrote it stays in the cache), so the quote of every
 record in `data.jsonl` is in its document byte for byte. The reject reasons, the manifest and

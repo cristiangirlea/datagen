@@ -3,6 +3,7 @@ package qa
 import (
 	"strings"
 	"testing"
+	"time"
 	"unicode/utf8"
 )
 
@@ -35,9 +36,75 @@ func TestPassage(t *testing.T) {
 		{"a passage from a mark to a mark", "é\u201cring  twice\u201dé", `"ring twice"`, "\u201cring  twice\u201d", true},
 		{"a passage that ends the document", "naïve  café", "naïve café", "naïve  café", true},
 
+		{"bold in the document", "Never touch  **the** wick.", "touch the wick", "touch  **the** wick", true},
+		{"bold in the quote", "Never touch  the wick.", "touch **the** wick", "touch  the wick", true},
+		{"inline code in the document", "Then run `go test`  first.", "run go test first", "run `go test`  first", true},
+		{"inline code in the quote", "Then run go test  first.", "run `go test` first", "run go test  first", true},
+		{"inline code of two backticks", "Type ``a`b``  now.", "Type ab now.", "Type ``a`b``  now.", true},
+		{"a mark against a mark of the other kind", "It is **lit**  now.", "It is `lit` now.", "It is **lit**  now.", true},
+		{"a fence and its info string in the document", "Then:\n\n```sh\nmake  check\n```\n", "make check", "make  check", true},
+		{"a fence without the info string in the quote", "Then:\n\n```sh\nmake  check\n```\n", "```\nmake check\n```", "make  check", true},
+		{"a fence around prose in the quote", "It ends  here.", "```\nIt ends here.\n```", "It ends  here.", true},
+		{"a fence at the end of the document", "make  check\n```json", "make check", "make  check", true},
+		{"a fence and its info string at the end of the document", "make  check\n```json", "make check json", "make  check\n```json", true},
+		{"a fence whose info string is in both", "run\r\n```sh\r\nmake  check\r\n", "run sh make check", "run\r\n```sh\r\nmake  check", true},
+		{"an indented fence", "Steps:\r\n  ```\r\n  make  check\r\n  ```\r\n", "Steps: make check", "Steps:\r\n  ```\r\n  make  check", true},
+		{"a fence of four backticks", "Run:\n````\nx  y\n````\nDone.", "Run: x y Done.", "Run:\n````\nx  y\n````\nDone.", true},
+		{"the document's fence opening the quote", "```sh\nmake  check\n```", "```sh\nmake check\n```", "sh\nmake  check", true},
+		{"the first of two passages, under a fence", "```sh\nmake  check\n```\nsh make check", "```sh\nmake check\n```", "sh\nmake  check", true},
+		{"the fenced one of two passages", "make check\n\n```sh\nmake  check\n```", "```sh\nmake check\n```", "sh\nmake  check", true},
+		{"a fence opening the quote, inside a line of the document, keeps its word", "Do ```not\nrestart  now", "```not\nrestart now", "not\nrestart  now", true},
+		{"the document's fence opening the quote, indented", "Steps:\n  ```sh\n  make  check\n", "\n```sh\nmake check", "sh\n  make  check", true},
+		{"a link with a long text", "[" + strings.Repeat("a", 5000) + "](x)  y", strings.Repeat("a", 5000) + " y", strings.Repeat("a", 5000) + "](x)  y", true},
+		{"a link with a long target", "[a](" + strings.Repeat("t", 5000) + ")  y", "a y", "a](" + strings.Repeat("t", 5000) + ")  y", true},
+		{"three backticks inside a line keep their word", "Do ```not\nrestart", "Do not restart", "Do ```not\nrestart", true},
+		{"inline code before punctuation", "Run `x`.  Then stop.", "Run x. Then stop.", "Run `x`.  Then stop.", true},
+		{"a link whose target has parentheses", "See [guide](docs/a(b).md)  now.", "See guide now.", "See [guide](docs/a(b).md)  now.", true},
+		{"a link whose target has parentheses, in the quote", "See guide  now.", "See [guide](a(b).md) now.", "See guide  now.", true},
+		{"a link whose target is not ASCII", "See [guide](żółw.md)  now.", "See guide now.", "See [guide](żółw.md)  now.", true},
+		{"a link inside the text of brackets", "See [a [b](c)  d", "See [a b d", "See [a [b](c)  d", true},
+		{"runes of several bytes beside marks", "**żółw**  idzie", "żółw idzie", "żółw**  idzie", true},
+		{"marks only, as the document has them", "a `` b", "``", "``", true},
+		{"a link in the document", "See [the guide](docs/guide.md)  first.", "See the guide first.", "See [the guide](docs/guide.md)  first.", true},
+		{"a link in both", "See [the guide](a.md)  now.", "See [the guide](a.md) now.", "See [the guide](a.md)  now.", true},
+		{"a link in the quote", "See the guide  now.", "See [the guide](a.md) now.", "See the guide  now.", true},
+		{"the passage begins and ends inside marks", "Run **`go  test`** now.", "go test", "go  test", true},
+
+		{"a quote that begins inside a word", "It is unable to  restart.", "able to restart", "able to  restart", true},
+		{"a quote that begins inside a word, with marks", "```bash\nmake  check\n```", "```sh\nmake check\n```", "sh\nmake  check", true},
+		{"a fence with only its info string, a word of the document", "Run sh  now.", "```sh\n```", "sh", true},
+
 		{"other capitals", "The lamp is lit  before sunset.", "the lamp is lit before", "", false},
-		{"marks of Markdown", "Never touch  **the** wick.", "touch the wick", "", false},
-		{"marks of Markdown in the quote", "Never touch  the wick.", "touch **the** wick", "", false},
+		{"a quote of marks only", "Run `x`  now.", "``", "", false},
+		{"a fence and its info string only", "Then:\n```sh\nx", "```js", "", false},
+		{"brackets that are not a link", "hrn gc [--apply]  now", "hrn gc --apply now", "", false},
+		{"a fence with only its info string, no word of the document", "make  check", "```sh\n```", "", false},
+		{"a link target with white space", "See [the guide](a b)  now.", "See the guide now.", "", false},
+		{"a word after a fence on its line", "x ```sh y", "x y", "", false},
+		{"three backticks inside a line", "Do ```not\nrestart", "Do restart", "", false},
+		{"three backticks inside a line, in the quote", "Do restart", "Do ```not\nrestart", "", false},
+		{"a fence with its info string first in the quote", "make  check", "```sh\nmake check", "", false},
+		{"a link's end without its start", "Turn ](not) on.", "Turn on.", "", false},
+		{"a link's end without its start, in the quote", "Turn  on.", "Turn ](not) on.", "", false},
+		{"brackets inside the text of a link", "See [a [b](c)  d", "See a b d", "", false},
+		{"an info string the quote leaves out", "Run:\n```sh\nmake  check", "Run: make check", "", false},
+		{"an info string the document does not have", "Run:\nmake  check", "Run:\n```sh\nmake check", "", false},
+		{"a word after a no-break space in an info string", "Do restart  now", "Do\n```sh\u00a0not\nrestart now", "", false},
+		{"another fence opening the quote", "```sh\nmake  check\n```", "```bash\nmake check\n```", "", false},
+		{"a fence opening the quote, without its word in the document", "Do restart  now", "```not\nrestart now", "", false},
+		{"white space before a fence opening the quote", "Do restart  now", "\n```not\nrestart now", "", false},
+		{"a return before a fence opening the quote", "Do restart  now", "\r\n```not\nrestart now", "", false},
+		{"white space before another fence opening the quote", "```sh\nmake  check", "\r\n```bash\nmake check", "", false},
+		{"text between the document's fence and the passage", "```sh\nRun it:\nmake  check", "```sh\nmake check", "", false},
+		{"a fence opening the quote, and text the document has before the passage", "Run it:\nmake  check", "```sh\nmake check", "", false},
+		{"a target with a no-break space", "See [guide](a\u00a0b)  now.", "See guide now.", "", false},
+		{"a target with a vertical tab", "See [guide](a\vb)  now.", "See guide now.", "", false},
+		{"a target whose parentheses do not pair", "See [guide](a(b  now.", "See guide now.", "", false},
+		{"a target that is no UTF-8", "a[b](\xff)c", "abc", "", false},
+		{"a mark between the bytes of a rune", "\xc3*\xa9", "\u00e9", "", false},
+		{"an underscore is a character", "no_context  edits", "nocontext edits", "", false},
+		{"a list marker is a character", "Steps:\n- run  it", "Steps: run it", "", false},
+		{"marks that join two words", "a`b  c", "a b c", "", false},
 		{"three dots for the one character", "Out  by dawn… then lit.", "by dawn... then", "", false},
 		{"the one character for three dots", "Out  by dawn... then lit.", "by dawn… then", "", false},
 		{"a quote that was made up", "The lamp is lit  before sunset.", "The lamp is lit at noon.", "", false},
@@ -135,6 +202,38 @@ func TestPassageInALargeDocumentKeepsLittleBesideIt(t *testing.T) {
 	}
 }
 
+func TestPassageReadsMarksOnceInALargeDocument(t *testing.T) {
+	const size = 1 << 20
+	// Each a mebibyte of marks that look ahead, and a quote the document does not have, so the whole of it is read.
+	hostile := map[string]string{
+		"a run of backticks":            strings.Repeat("`", size) + "x y",
+		"a fence at every line":         strings.Repeat("\n```"+strings.Repeat("a", 60), size/64),
+		"opening brackets":              strings.Repeat("[", size),
+		"links that do not close":       strings.Repeat("[a](", size/4),
+		"ends of links":                 strings.Repeat("](", size/2),
+		"a target that does not close":  "[a](" + strings.Repeat("(", size),
+		"brackets far from their close": strings.Repeat("[ "+strings.Repeat("a", 1000), size/1002),
+	}
+	took := func(document string) time.Duration {
+		best := time.Duration(1 << 62)
+		for range 3 {
+			began := time.Now()
+			if _, ok := Passage(document, "not there"); ok {
+				t.Fatal("found a quote the document does not have")
+			}
+			best = min(best, time.Since(began))
+		}
+		return best
+	}
+	plain := took(strings.Repeat("ab  ", size/4))
+	for name, document := range hostile {
+		// Linear reading stays within a small factor of plain text; reading ahead from every mark does not.
+		if got := took(document); got > 20*plain {
+			t.Errorf("%s: %v, against %v for plain text of the same size", name, got, plain)
+		}
+	}
+}
+
 func FuzzPassage(f *testing.F) {
 	f.Add("The lamp is lit  before sunset.", "lit before sunset")
 	f.Add("From dusk \u2014 they say \u201calways\u201d \u2014 to dawn.", `dusk - they say "always" - to`)
@@ -143,6 +242,14 @@ func FuzzPassage(f *testing.F) {
 	f.Add("caf\u00e9", "\xa9")
 	f.Add("lit\xff  before\xe2\x80", "\x80 lit\xff before")
 	f.Add("", " ")
+	f.Add("Run **`go  test`** and see [the guide](a.md).", "go test and see the guide")
+	f.Add("Then:\n\n```sh\nmake  check\n```\n", "```\nmake check\n```")
+	f.Add("[a](b)``", "``a")
+	f.Add("a[b](\xff)c", "abc")
+	f.Add("\xc3*\xa9", "\u00e9")
+	f.Add("Turn ](not) on.", "Turn on.")
+	f.Add("Do ```not\nrestart", "Do restart")
+	f.Add("make check\n\n```sh\nmake  check\n```", "\n```sh\nmake check\n```")
 	f.Fuzz(func(t *testing.T, document, quote string) {
 		passage, ok := Passage(document, quote)
 		if !ok {
