@@ -59,8 +59,9 @@ recipe ─► source ─► sample (seeded) ─► generate (schema-constrained)
 1. **Grounded** (`qa`): the answer must be supported by its source passage. Two signals: the
    bridge's `rerank` score of answer against passage (a small cross-encoder, a weak signal on its
    own) and the judge. Thresholds are calibrated against hand labels, never guessed.
-2. **Dedup:** bridge `embed` (384-dimensional), cosine similarity against everything already
-   accepted; near-duplicates are rejected.
+2. **Dedup** rejects exact question repeats. With the bridge enabled, datagen uses the
+   vectors from `embed` to record the highest cosine similarity to an earlier accepted
+   question for review.
 3. **Judge:** a model from a **different family** than the generator scores each record against
    the recipe's rubric. A model grading its own output shares its blind spots. Both models do not
    fit in 20 GB of VRAM together, so judging is a second pass over the generated file.
@@ -76,6 +77,7 @@ recipe ─► source ─► sample (seeded) ─► generate (schema-constrained)
 | Structured output | Grammar-constrained decoding (`response_format` JSON Schema) | Malformed output cannot happen, so retries are only for network and timeouts. A parse-and-retry loop wastes GPU time and biases the set towards easy records. |
 | Storage | Files: JSONL plus a manifest, versioned by directory | Every consumer reads files (`hrn eval`, test fixtures). MLflow or a database adds a service to keep running for no reader that needs it. |
 | Orchestration | None at first: one process, the cache makes it restartable | A queue (Postgres `SKIP LOCKED`, as in hrn-server) is added only when runs move to the cluster in P4. |
+| QA filters | Leave both score cut-offs disabled. Keep Gemma as a separate review pass. | On the provisional P2 sample, every rerank or similarity cut-off that rejected any records produced at least as many wrong rejections as correct ones. Gemma disagreed with the proposed grounding labels on 7 of 50 records. |
 | Model | Generator **gpt-oss-20b** (MXFP4, fully on the GPU); judge **Gemma 4 26B-A4B**, a second pass with that model loaded; Ornith-1.5-9B as the alternative generator. Chosen 2026-10-01, replacing Gemma 4 26B as generator. | No hosted API key yet. Measured on this PC (`inference` PLAN.md, the agent benchmark's results): gpt-oss-20b is the fastest model that passes nearly every eval task (164 t/s decode, 20/21) and produced valid schema-shaped QA records 8 of 8 at about 11,000 an hour; Gemma 4 26B passes as often but runs 4× slower because it does not fit in VRAM, which matters less for a judge that writes short verdicts. Generator and judge come from different families (OpenAI, Google), so the judge does not share the generator's blind spots. Both Apache-2.0 (Ornith is MIT), so the data can be used for anything, including training, later. |
 
 ## Phases (one PR each; a phase is done only when its definition of done was observed)
@@ -143,13 +145,14 @@ recipe ─► source ─► sample (seeded) ─► generate (schema-constrained)
   were; a run into a new directory wrote the same bytes. A run killed after 30 s (seed 8, a fresh
   cache) had cached 19 replies and left no temporary file; the restart made only the 21 calls
   left, and its `data.jsonl` is byte for byte what a run reading only the cache writes. The rate
-  of the chosen generator, gpt-oss-20b, is still to be measured (P2).
+  of the chosen generator, gpt-oss-20b, is recorded in P2.
 
-### [ ] P2: the filters
+### [x] P2: the filters
 - Grounded, dedup and judge, with `rejects.jsonl` and per-filter counts in the manifest.
-- Thresholds calibrated on the 50 hand-labelled samples; precision and recall of the filter chain
-  against those labels written here.
-- **Done when:** the numbers above are recorded and the chosen thresholds come from them.
+- Compare the two bridge signals and the judge against 50 labelled records from the accepted
+  set. Report precision and recall for each filter separately.
+- **Done when** the measurements and the decision for each score are recorded. Leave a
+  cut-off disabled when the measurements do not support automatic rejection.
 - Delivered so far, without the bridge and without thresholds: `grounded` as a verbatim check
   (the quote of an answerable record must be in its document byte for byte); `duplicate` as
   exact dedup (a question byte-identical to an earlier accepted one); and the judge pass,
@@ -164,7 +167,7 @@ recipe ─► source ─► sample (seeded) ─► generate (schema-constrained)
   (answerable records) and the highest `embed` similarity of its question to an earlier accepted
   question, with that record's index; the manifest names the bridge endpoint and both model
   names. Bridge results are cached under endpoint, task and exact input, and the judge pass
-  carries the numbers through. Tested against a scripted fake bridge, not yet the real one.
+  carries the numbers through. The first tests used a scripted fake bridge.
 - Delivered since: `datagen calibrate`, which reads the hand labels beside a generated dataset
   (and its judged one) and prints, for every `rerank_score` and `nearest_similarity` a labelled
   record carries as the cut-off, what grounding and dedup would reject, with precision and
@@ -196,10 +199,46 @@ recipe ─► source ─► sample (seeded) ─► generate (schema-constrained)
   digits as its passage. A sentence in the prompt asking the model to keep the marks did not
   help (34 such rejects became 28, and ten more replies ran past `max_tokens`): the model adds
   marks as often as it drops them.
-- Still open: the 50 hand labels and the thresholds calibrated on them (a rerank cut-off for
-  grounding, a similarity cut-off for dedup), with precision and recall written here; the real
-  generation rate of gpt-oss-20b and the judging rate of Gemma 4 26B; a run of both passes against the local models and the real
-  bridge.
+- Measured with four slots per model. The gpt-oss-20b server log spans 1,097.785 s from the
+  first request starting to the last reply finishing in the 360-record batch (three earlier
+  requests excluded), or 1,181 records per hour before filtering. The rebuild reused all 360
+  replies and the real bridge's scores, requesting new scores as needed. It kept 311 records
+  (239 answerable, 72 unanswerable) after 3 incomplete replies and 46 quote failures.
+- Gemma 4 26B-A4B judged those 311 records in 552.340 s after loading, or 2,027 records per
+  hour. It made 383 calls, one per answerable record and two per unanswerable record. It kept
+  280 and rejected 31 (26 answers judged unsupported and 5 questions judged answerable).
+  With the server stopped, a repeat used 383 cache hits and made zero calls. The three
+  dataset files kept the same hashes and modification times.
+- **Sampling for the 50 provisional labels.** Exclude the first accepted
+  record, which has no earlier question. Take the 10 highest `nearest_similarity` values
+  (9 answerable, 1 unanswerable), then remove those records from both pools. Sort the 230
+  remaining answerable records by increasing `rerank_score` and take zero-based positions
+  `floor(j * 229 / 30)` for `j` from 0 through 30. Of the 70 remaining unanswerable records,
+  take the 9 smallest SHA-256 digests of ASCII `datagen-sample-1/` followed by the unpadded
+  decimal index without a newline. Break ties by increasing record index throughout.
+  This deliberately oversamples similar questions. The sample is nonrandom and its shares
+  cannot be extrapolated to the dataset.
+- Reranking covers the 40 answerable records. The judge and similarity each cover all 50.
+  Reranking and the judge target the 8 answers labelled unsupported. Similarity targets
+  the 5 questions labelled duplicates. Each row measures one filter in isolation on the
+  original scores or verdicts. The peak rows maximize F1 (the harmonic mean of precision and
+  recall) across the 40 rerank or 50 similarity cut-offs tested by `calibrate` on this same
+  sample. The two round numbers are additional examples.
+
+  | Rejection rule | Correct rejects | Wrong rejects | Missed | Precision | Recall |
+  | --- | ---: | ---: | ---: | ---: | ---: |
+  | Judge verdict | 3 | 2 | 5 | 60.0% | 37.5% |
+  | Rerank `< 0.1` | 3 | 8 | 5 | 27.3% | 37.5% |
+  | Rerank `< 6.822919845581055` (peak F1) | 7 | 17 | 1 | 29.2% | 87.5% |
+  | Similarity `>= 0.9` | 1 | 1 | 4 | 50.0% | 20.0% |
+  | Similarity `>= 0.7288520012009998` (peak F1) | 5 | 7 | 0 | 41.7% | 100.0% |
+
+- **Decision.** Keep the quote check and exact duplicate check. Record rerank scores and
+  similarity for inspection without rejecting on either score. Keep the 311 accepted records
+  as the generation output. Gemma's 280 kept records and 31 rejections are a separate review.
+- The sample was drawn after generation. These results cannot assess the 49 records
+  rejected during generation or estimate precision and recall for the whole pipeline.
+- Bridge input limit.
   A document over 8192 characters stops a bridge run, since `rerank` takes no longer text.
   Decided 2026-12-08: the corpus is built so that no document is longer, cut at headings (and,
   for a section still too long, at paragraphs, then lines), so every document is scored whole;
