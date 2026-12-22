@@ -16,8 +16,9 @@ for the later filters (see [PLAN.md](PLAN.md)).
 records against a schema) and for `qa` recipes (questions and answers over a corpus of
 documents), the bridge signals recorded for `qa` records, the judge pass, in which a second
 model checks a `qa` dataset, `datagen calibrate`, which measures the filters against labels,
-and `datagen corpus`, which builds a corpus from Markdown. Agent-task recipes (`task`),
-multi-turn `qa` and redaction through the bridge are still planned.
+and `datagen corpus`, which builds a corpus from Markdown. A `task` recipe generates coding
+scenarios with fixed acceptance criteria and test commands. Multi-turn `qa` and automatic
+redaction through the bridge are still planned.
 
 ## Usage
 
@@ -121,9 +122,36 @@ stopped picks up where it ended.
 - The whole recipe is checked before the first model call; unknown fields and a member that
   appears twice are refused. Field names are matched exactly: `"Seed"` is an unknown field. A
   member of the other kind of recipe is refused whatever its value, `null` included.
-- A `record` recipe is read by its path like any file. A `qa` recipe must be a regular file in
+- A `record` or `task` recipe is read by its path like any file. A `qa` recipe must be a regular file in
   its own folder, since its corpus is read beside it: the folder is opened once, and a recipe
   that is not the same file there, such as a link to a file outside the folder, is refused.
+
+### A `task` recipe
+
+The [booking example](examples/docks.json) asks for four independent changes to the same
+loading-dock scheduler. Copy the recipe, supply your generator's endpoint, model ID and file
+hash, then run `datagen run docks.json -o out/docks`. The scheduler and hidden tests belong
+in the consuming eval repository.
+
+Each entry in `tasks` supplies a unique `id` (1–64 letters, digits, underscores or hyphens),
+a `requirement` and a nonempty `gate` array of literal commands. Give 1 to 100,000 entries.
+Entry `i` gets one request with seed `seed + i`, starting at zero. Use `{{requirement}}`
+in `prompt` or `system`. This is the only placeholder. The ID and commands stay out of the
+request. Omit `inputs`, `per_input`, `schema` and all QA-specific fields.
+
+The model supplies only `{"scenario":"..."}`. After `complete` and `schema` check the reply
+(one string of 1–1,024 characters, no extra fields), `scenario` rejects whitespace-only
+strings, embedded NULs and a leading `Purpose:` header, which Harness would interpret as
+metadata. Task recipes must use valid UTF-8 and paired JSON surrogate escapes so decoding
+cannot silently change the commands. An accepted `data.jsonl` line contains `id`, `prompt` and `gate`.
+The prompt joins the trimmed scenario and the unchanged requirement with a blank line.
+The recipe supplies the ID and commands even when the scenario contains template syntax.
+Rejected entries stay in `rejects.jsonl` with their original zero-based index.
+
+Datagen never executes the commands. Review each scenario against its requirement, verify
+the gates against trusted tests and check fixtures with the bridge's `redact` before committing.
+The consuming suite adds its own agent matrix, hidden files and worktree checks. A dataset
+with rejections is incomplete for a suite that needs every task.
 
 ### A `qa` recipe
 

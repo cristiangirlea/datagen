@@ -307,7 +307,7 @@ func (r *Recipe) Documents() *corpus.Corpus {
 	return r.corpus
 }
 
-// ReplySchema is the schema record i's reply is asked for and checked against: the recipe's own, or for qa the tool's.
+// ReplySchema is supplied by a record recipe or fixed by the tool for qa and task replies.
 func (r *Recipe) ReplySchema(i int) (json.RawMessage, *schema.Schema) {
 	switch {
 	case r.Kind != "qa":

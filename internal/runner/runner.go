@@ -77,7 +77,7 @@ func Run(ctx context.Context, opt Options) (Summary, error) {
 		return Summary{}, fmt.Errorf("cache directory: %w", err)
 	}
 	defer store.Close()
-	keys, count, err := fetch(ctx, rec, store, clientFor(opt.Client, rec.Kind == "qa"), opt.Parallel)
+	keys, count, err := fetch(ctx, rec, store, clientFor(opt.Client, rec.Kind != "record"), opt.Parallel)
 	if err != nil {
 		return Summary{}, err
 	}
@@ -128,13 +128,13 @@ func bridgeClient(endpoint string, timing *bridge.Timing) (*bridge.Client, error
 	return bridge.New(endpoint, token, t)
 }
 
-// clientFor is the client of a run. One whose prompts hold documents keeps the server's words out of its errors.
-func clientFor(given *model.Client, documents bool) *model.Client {
+// clientFor keeps the server's words out of errors for QA and task prompts.
+func clientFor(given *model.Client, quietErrors bool) *model.Client {
 	client := given
 	if client == nil {
 		client = model.NewClient()
 	}
-	if documents {
+	if quietErrors {
 		quiet := *client
 		quiet.HideResponseText = true
 		client = &quiet
@@ -304,6 +304,9 @@ func storedRecord(i int, sample recipe.Sample, reply qa.Reply) (qa.Record, error
 
 // chainFor is the filters of a recipe, in order.
 func chainFor(rec *recipe.Recipe) *filter.Chain {
+	if rec.Kind == "task" {
+		return filter.NewChain(filter.Complete{Quiet: true}, filter.Schema{Spec: rec.CompiledSchema(), Quiet: true}, filter.Scenario{})
+	}
 	if rec.Kind != "qa" {
 		return filter.NewChain(filter.Complete{}, filter.Schema{Spec: rec.CompiledSchema()})
 	}
@@ -356,6 +359,12 @@ func write(ctx context.Context, rec *recipe.Recipe, store *cache.Cache, keys []s
 		case !verdict.Accepted():
 			summary.Rejected++
 			err = w.Reject(dataset.Reject{Index: i, Filter: verdict.Filter, Reason: verdict.Reason, Raw: reply.Content})
+		case rec.Kind == "task":
+			summary.Accepted++
+			var line []byte
+			if line, err = rec.Tasks[i].Line(reply.Content); err == nil {
+				err = w.Keep(line)
+			}
 		case isQA:
 			summary.Accepted++
 			var parsed qa.Reply

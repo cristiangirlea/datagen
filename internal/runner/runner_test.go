@@ -1396,7 +1396,7 @@ func TestRecipeIsRefusedBeforeAnyRequest(t *testing.T) {
 	}{
 		{"an unknown field", swap(`"seed": 0,`, `"seed": 0, "retries": 9,`), `unknown field "retries"`},
 		{"an unknown kind", swap(`"kind": "record"`, `"kind": "poem"`), `unknown kind "poem"`},
-		{"a kind planned for later", swap(`"kind": "record"`, `"kind": "task"`), "kind task is not built yet"},
+		{"a task recipe without tasks", swap(`"kind": "record"`, `"kind": "task"`), "tasks must contain"},
 		{"a placeholder without a value", swap(`{"role": "baker"}`, `{"trade": "baker"}`), "input 1 has no value for {{role}}"},
 		{"an unsupported schema keyword", swap(`"minLength":3`, `"minLength":3,"pattern":"^J"`), `schema /properties/title: keyword "pattern" is not supported`},
 		{"an endpoint that is no URL", swap(f.URL+"/v1", "localhost"), "endpoint must be an absolute http or https URL"},

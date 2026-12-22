@@ -179,7 +179,7 @@ func TestParseRefuses(t *testing.T) {
 		{"an unanswerable member that is null", swap(t, base, `"seed": 42,`, `"seed": 42, "unanswerable": null,`), "unanswerable is a member of qa recipes only"},
 		{"an unanswerable prompt that is empty", swap(t, base, `"seed": 42,`, `"seed": 42, "unanswerable_prompt": "",`), "unanswerable_prompt is a member of qa recipes only"},
 		{"a family that is no name", swap(t, base, `"id": "gpt-oss-20b",`, `"id": "gpt-oss-20b", "family": "two words",`), "model.family must be 1 to 64 letters, digits, '_' or '-'"},
-		{"kind task", swap(t, base, `"kind": "record"`, `"kind": "task"`), "kind task is not built yet"},
+		{"record as task", swap(t, base, `"kind": "record"`, `"kind": "task"`), "tasks must contain"},
 		{"a missing name", swap(t, base, `"name": "postings",`, ``), "name must be 1 to 64 letters, digits, '_' or '-'"},
 		{"a name with a space", swap(t, base, `"name": "postings"`, `"name": "job postings"`), "name must be 1 to 64 letters, digits, '_' or '-'"},
 		{"a missing endpoint", swap(t, base, `"endpoint": "http://127.0.0.1:8081/v1",`, ``), "endpoint is missing"},

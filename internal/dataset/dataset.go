@@ -281,9 +281,9 @@ func ours(text []byte) (Manifest, bool) {
 		m.Model.ID != "" && m.Endpoint != "" &&
 		isSHA256(m.Files.Data.SHA256) && isSHA256(m.Files.Rejects.SHA256) &&
 		m.Counts.Accepted >= 0 && m.Counts.Rejected >= 0 && m.Counts.Records == m.Counts.Accepted+m.Counts.Rejected
-	// A record dataset has no corpus and no judge; a qa dataset has its corpus, and its judge once judged.
+	// Only a qa dataset can have a corpus, a judge or bridge signals.
 	switch m.Recipe.Kind {
-	case "record":
+	case "record", "task":
 		ok = ok && m.Corpus == nil && m.Judge == nil && m.Bridge == nil
 	case "qa":
 		ok = ok && m.Corpus != nil && isSHA256(m.Corpus.SHA256) && m.Corpus.Documents >= 0 && m.Model.Family != "" &&
