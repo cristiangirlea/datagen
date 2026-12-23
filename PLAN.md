@@ -267,7 +267,11 @@ recipe ─► source ─► sample (seeded) ─► generate (schema-constrained)
   run the checks against the unchanged service, a working implementation and ten faulty
   variants. The [first local comparison](https://github.com/cristiangirlea/hrn-evals/pull/153)
   ran each task once on each of two agents. Both passed all four. Live runs stay outside CI.
-- `record` recipes: invoices (gated by an invoicing app's own validation), job postings.
+- [x] [Invoice inputs](examples/invoices.json) for two markets. The consuming application's
+  CI tests six Romanian and six UK records. It computes amounts, runs the country validators
+  and checks that writing and reading UBL preserves all 45 lines and the invoice totals.
+  Two missing-identifier controls exercise rejection. No documents go to a filing service.
+- `record` recipes for job postings.
 - Multi-turn `qa`.
 - **Done when:** each consumer runs its new eval or tests on generated data in its own CI.
 
