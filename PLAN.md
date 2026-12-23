@@ -275,7 +275,16 @@ recipe ─► source ─► sample (seeded) ─► generate (schema-constrained)
   distinct full-time postings, two per occupation. Across three fictional profiles the
   matching occupation ranked first on all six. The local tests also checked employer
   exclusions and salary limits. The consumer's CI check is pending.
-- Multi-turn `qa`.
+- [x] [Multi-turn QA](examples/followups.json). A recipe requests one to four turns
+  per conversation. One call generates the history and final turn together. Keeping the
+  last question at the top level preserves single-turn datasets and lets a follow-up
+  have no answer even when its history has evidence. Earlier answers quote the first
+  sampled document. Duplicate checks and bridge embeddings use the conversation up to
+  the last question, without quotes or the final answer. The judge reviews history too.
+  An early prompt produced two invented dates despite matching quotes. With the revised
+  prompt, 10 of 12 two-turn conversations passed generation on the fictional handbook.
+  All 18 quotes matched. The separate judge kept all eight with final answers and
+  rejected both without. These counts do not measure semantic accuracy.
 - **Done when:** each consumer runs its new eval or tests on generated data in its own CI.
 
 ### [ ] P4: in the cluster

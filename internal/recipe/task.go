@@ -58,7 +58,7 @@ func (r *Recipe) validateTasks(members map[string]any) error {
 	if len(r.Tasks) == 0 || len(r.Tasks) > MaxRecords {
 		return fmt.Errorf("tasks must contain 1 to %d entries", MaxRecords)
 	}
-	for _, name := range []string{"inputs", "per_input", "schema", "corpus", "count", "categories", "unanswerable", "unanswerable_prompt", "judge", "bridge"} {
+	for _, name := range []string{"inputs", "per_input", "schema", "corpus", "count", "turns", "categories", "unanswerable", "unanswerable_prompt", "judge", "bridge"} {
 		if _, ok := members[name]; ok {
 			return fmt.Errorf("%s is not a member of task recipes", name)
 		}

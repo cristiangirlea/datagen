@@ -143,7 +143,7 @@ func TestQAChainCountsOnlyWhatAFilterChecked(t *testing.T) {
 			t.Errorf("record %d: verdict %+v, want %+v", i, got, want[i])
 		}
 		// Every reason of the chain is one its filter is known to give for that record.
-		if earlier := func(index int) bool { return index < i && want[index].Accepted() }; !got.Accepted() && !CanGive(got.Filter, got.Reason, r.Document, earlier) {
+		if earlier := func(index int) bool { return index < i && want[index].Accepted() }; !got.Accepted() && !CanGive(got.Filter, got.Reason, r.Document, false, earlier) {
 			t.Errorf("record %d: CanGive does not know the %s filter's reason %q", i, got.Filter, got.Reason)
 		}
 	}
@@ -243,7 +243,7 @@ func TestQuietReasonsRepeatNothingOfTheReply(t *testing.T) {
 			t.Errorf("%s: verdict %+v, %v; want the %s filter's %q", tc.name, quiet, err, tc.filter, tc.want)
 		}
 		// Every reason a quiet filter gives is one it is known to give.
-		if !CanGive(quiet.Filter, quiet.Reason, nil, func(int) bool { return false }) {
+		if !CanGive(quiet.Filter, quiet.Reason, nil, false, func(int) bool { return false }) {
 			t.Errorf("%s: CanGive does not know the %s filter's reason %q", tc.name, quiet.Filter, quiet.Reason)
 		}
 		// The judge's reply is read the same way.
@@ -296,7 +296,7 @@ func TestCanGive(t *testing.T) {
 		{"a filter no run has", "length", "content is empty", door, false},
 	}
 	for _, tc := range cases {
-		if got := CanGive(tc.filter, tc.reason, tc.document, accepted); got != tc.want {
+		if got := CanGive(tc.filter, tc.reason, tc.document, false, accepted); got != tc.want {
 			t.Errorf("%s: CanGive(%q, %q) = %v, want %v", tc.name, tc.filter, tc.reason, got, tc.want)
 		}
 	}

@@ -2,10 +2,39 @@ package qa
 
 import (
 	"encoding/json"
+	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/cristiangirlea/datagen/internal/schema"
 )
+
+func TestHistoryBound(t *testing.T) {
+	allocations := func(n int) float64 {
+		line := []byte(`{"index":1,"history":[` + strings.Repeat(`{},`, n-1) + `{}]}`)
+		return testing.AllocsPerRun(3, func() {
+			if _, _, err := ParseLine(line); err == nil {
+				t.Fatal("accepted oversized history")
+			}
+		})
+	}
+	if allocations(10000) > allocations(MaxTurns)+2 {
+		t.Fatal("excess exchanges caused additional allocations")
+	}
+}
+
+func TestQueryUsesOnlyChatMessages(t *testing.T) {
+	r := Reply{History: History{{Question: "When?", Answer: "Today", Quote: "Today"}}, Question: "Why?", Answer: "A", Quote: "A"}
+	original := r.Query()
+	r.History[0].Quote, r.Answer, r.Quote = "Today at noon", "B", "B"
+	if r.Query() != original {
+		t.Fatal("the key includes evidence or the final answer")
+	}
+	r.History[0].Answer = "Tomorrow"
+	if r.Query() == original {
+		t.Fatal("the key ignores the earlier answer")
+	}
+}
 
 func TestLine(t *testing.T) {
 	categories := []Choice{{"type", "a <factual> question"}, {"persona", "a visitor"}}
@@ -33,7 +62,7 @@ func TestLine(t *testing.T) {
 		if err != nil || index != record.Index || reply.Question != record.Reply.Question {
 			t.Errorf("ParseLine(%s) = %d, %+v, %v", line, index, reply, err)
 		}
-		if record.Answerable && reply != record.Reply {
+		if record.Answerable && !reflect.DeepEqual(reply, record.Reply) {
 			t.Errorf("the reply read back is %+v, want %+v", reply, record.Reply)
 		}
 	}

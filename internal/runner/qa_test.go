@@ -2530,7 +2530,7 @@ func TestStoredRecordQuotesItsDocumentOrIsAnError(t *testing.T) {
 	}
 	// An unanswerable record has no document of its own to quote.
 	sample.Answerable = false
-	if stored, err := storedRecord(4, sample, qa.Reply{Question: "Q?"}); err != nil || stored.Reply != (qa.Reply{Question: "Q?"}) {
+	if stored, err := storedRecord(4, sample, qa.Reply{Question: "Q?"}); err != nil || !reflect.DeepEqual(stored.Reply, qa.Reply{Question: "Q?"}) {
 		t.Errorf("an unanswerable record: %+v, %v", stored, err)
 	}
 }

@@ -165,6 +165,16 @@ func (r *Recipe) validateQA(members map[string]any) error {
 		}
 		r.Bridge.Endpoint = endpoint
 	}
+	if _, set := members["turns"]; !set {
+		r.Turns = 1
+	}
+	if r.Turns < 1 || r.Turns > qa.MaxTurns {
+		return fmt.Errorf("turns must be from 1 to %d", qa.MaxTurns)
+	}
+	if r.Turns > 1 {
+		r.answerableSchema = qa.Conversation(r.Turns, true)
+		r.unanswerableSchema = qa.Conversation(r.Turns, false)
+	}
 	r.unanswerable = r.plan(share)
 	return nil
 }
@@ -312,6 +322,12 @@ func (r *Recipe) ReplySchema(i int) (json.RawMessage, *schema.Schema) {
 	switch {
 	case r.Kind != "qa":
 		return r.Schema, r.compiled
+	case r.Turns > 1:
+		s := r.answerableSchema
+		if r.unanswerable[i] {
+			s = r.unanswerableSchema
+		}
+		return s.Raw, s.Compiled
 	case r.unanswerable[i]:
 		return json.RawMessage(qa.UnanswerableSchema), qa.Unanswerable
 	}
@@ -363,6 +379,7 @@ func (r *Recipe) plan(share *big.Rat) []bool {
 // Sample is what record i of a qa recipe is written from.
 type Sample struct {
 	Answerable bool
+	HasHistory bool
 	// One document for an answerable record; for an unanswerable one, as many different ones as the recipe says.
 	Documents []corpus.Document
 	// In the recipe's order.
@@ -371,7 +388,7 @@ type Sample struct {
 
 // Sample draws the documents and one value of every category for record i.
 func (r *Recipe) Sample(i int) Sample {
-	s := Sample{Answerable: !r.unanswerable[i]}
+	s := Sample{Answerable: !r.unanswerable[i], HasHistory: r.Turns > 1}
 	want := 1
 	if !s.Answerable {
 		want = *r.Unanswerable.Documents
@@ -415,7 +432,19 @@ func (r *Recipe) qaPrompts(i int) (system, user string) {
 	if !s.Answerable {
 		prompt = r.UnanswerablePrompt
 	}
-	return fill(r.System, values), fill(prompt, values)
+	system, user = fill(r.System, values), fill(prompt, values)
+	if s.HasHistory {
+		user += fmt.Sprintf("\n\nWrite one conversation on a single topic. Put exactly %d earlier exchanges in history, in order. Use only the first document for every history exchange. Each has a different question, a brief answer and an exact quote copied from that document with the original capitalization. The task above describes the final question. Ask a new follow-up that needs the previous answer to make sense. Refer back with a pronoun or short phrase instead of restating the subject.", r.Turns-1)
+		if !s.Answerable {
+			if len(s.Documents) > 1 {
+				user += " Only Document 1 supplies history quotes. The other documents are only for checking that the final question cannot be answered."
+			}
+			user += " Neither the history nor any supplied document may answer that final question. Omit its answer and quote."
+		} else {
+			user += " Support the final answer with an exact quote from the document as well."
+		}
+	}
+	return system, user
 }
 
 // documentText is what {{document}} becomes: the text itself, or several texts under numbered headings.
