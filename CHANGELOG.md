@@ -7,6 +7,10 @@ All notable changes to this project are documented in this file. The format foll
 
 ### Added
 
+- [QA conversations](examples/followups.json) support one to four turns with the optional
+  `turns` setting. Earlier answers include source quotes. The final question can be
+  unanswerable. The separate judge checks whether the follow-up fits the conversation
+  and whether the quotes support the answers.
 - `datagen run <recipe.json> -o <dir>`: generates structured records from a `record` recipe with
   a local model behind an OpenAI-compatible endpoint. Every reply is constrained to the recipe's
   JSON Schema; every model call is cached by content hash, so a second run of the same recipe
