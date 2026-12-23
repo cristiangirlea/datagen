@@ -310,7 +310,10 @@ func TestLoad(t *testing.T) {
 	if r.Model.FileSHA256 != digest {
 		t.Errorf("the example's model file hash is %q, want %s", r.Model.FileSHA256, digest)
 	}
-	if _, user := r.Prompts(2); user != `Write a job posting for a pastry chef in Eastmere. Name the employer "Example Bakery Ltd".` {
+	const pastry = `Use the exact title "Pastry Chef", city "Eastmere" and employer "Example Bakery Ltd". ` +
+		`Choose an annual salary range with a positive minimum and a higher maximum. List three specific skills. ` +
+		`Write only two short sentences about the work in the description, using all three skill phrases verbatim.`
+	if _, user := r.Prompts(2); user != pastry {
 		t.Errorf("record 2 of the example: %q", user)
 	}
 

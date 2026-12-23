@@ -271,7 +271,10 @@ recipe ─► source ─► sample (seeded) ─► generate (schema-constrained)
   CI tests six Romanian and six UK records. It computes amounts, runs the country validators
   and checks that writing and reading UBL preserves all 45 lines and the invoice totals.
   Two missing-identifier controls exercise rejection. No documents go to a filing service.
-- `record` recipes for job postings.
+- [Job postings](examples/postings.json) for matching tests. A local run produced six
+  distinct full-time postings, two per occupation. Across three fictional profiles the
+  matching occupation ranked first on all six. The local tests also checked employer
+  exclusions and salary limits. The consumer's CI check is pending.
 - Multi-turn `qa`.
 - **Done when:** each consumer runs its new eval or tests on generated data in its own CI.
 

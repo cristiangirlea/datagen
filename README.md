@@ -126,6 +126,18 @@ stopped picks up where it ended.
   its own folder, since its corpus is read beside it: the folder is opened once, and a recipe
   that is not the same file there, such as a link to a file outside the folder, is refused.
 
+### Job postings
+
+The [posting recipe](examples/postings.json) requests two postings each for a welder,
+a pastry chef and a payroll clerk. It asks for short descriptions that mention the three
+listed skills so a matcher can work from the text alone. The pay figures are invented
+annual amounts without a currency.
+
+Before using a batch, check that each title has the requested employer and city, each
+salary range increases and the descriptions actually mention the skills. Check the counts
+and run redaction before committing fixtures. The schema limits individual fields but
+cannot enforce those relationships or guarantee that free text contains no contact details.
+
 ### Invoice inputs
 
 [invoices.json](examples/invoices.json) requests twelve synthetic orders, six each for
