@@ -115,6 +115,26 @@ func (st *signalStage) result(ctx context.Context, r bridge.Request, check func(
 	return nil
 }
 
+// Check the messages before serialization can hide blank text, and enforce
+// the length limit on the complete input sent to the bridge.
+func embeddingQuery(reply qa.Reply) (string, error) {
+	for _, turn := range reply.History {
+		if err := bridge.CheckText(turn.Question, true); err != nil {
+			return "", err
+		}
+		if err := bridge.CheckText(turn.Answer, true); err != nil {
+			return "", err
+		}
+	}
+	if len(reply.History) > 0 {
+		if err := bridge.CheckText(reply.Question, true); err != nil {
+			return "", err
+		}
+	}
+	query := reply.Query()
+	return query, bridge.CheckText(query, true)
+}
+
 // compute returns the signals by record index, and the bridge as the manifest names it. accepted is the accepted records' indices, in order.
 func (st *signalStage) compute(ctx context.Context, accepted []int) ([]qa.Signals, dataset.BridgeInfo, error) {
 	info := dataset.BridgeInfo{Endpoint: st.rec.Bridge.Endpoint}
@@ -141,14 +161,15 @@ func (st *signalStage) compute(ctx context.Context, accepted []int) ([]qa.Signal
 		if len(accepted) < 2 {
 			continue
 		}
-		if err := bridge.CheckText(reply.Question, true); err != nil {
+		query, err := embeddingQuery(reply)
+		if err != nil {
 			return nil, info, fmt.Errorf("record %d: embed: the question %w", i, err)
 		}
-		if !packer.Add(reply.Question) {
+		if !packer.Add(query) {
 			batches = append(batches, batch{start, p})
 			start = p
 			packer.Reset()
-			packer.Add(reply.Question)
+			packer.Add(query)
 		}
 	}
 	if len(accepted) >= 2 {
@@ -192,7 +213,7 @@ func (st *signalStage) compute(ctx context.Context, accepted []int) ([]qa.Signal
 			if err != nil {
 				return err
 			}
-			texts = append(texts, reply.Question)
+			texts = append(texts, reply.Query())
 		}
 		request, err := bridge.NewEmbed(texts)
 		if err != nil {
@@ -349,9 +370,7 @@ func writeSignals(ctx context.Context, rec *recipe.Recipe, store *cache.Cache, k
 			return Summary{}, err
 		}
 		record := filter.Record{Index: i, Content: reply.Content, FinishReason: reply.FinishReason}
-		if sample := rec.Sample(i); sample.Answerable {
-			record.Document = &sample.Documents[0]
-		}
+		setSources(&record, rec.Sample(i))
 		verdict, err := chain.Apply(ctx, record)
 		if err != nil {
 			return Summary{}, fmt.Errorf("record %d: %w", i, err)

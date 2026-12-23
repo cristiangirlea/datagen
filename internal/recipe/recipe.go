@@ -20,6 +20,7 @@ import (
 	"strings"
 
 	"github.com/cristiangirlea/datagen/internal/corpus"
+	"github.com/cristiangirlea/datagen/internal/qa"
 	"github.com/cristiangirlea/datagen/internal/schema"
 )
 
@@ -65,6 +66,7 @@ type Recipe struct {
 	// The members of kind qa; see qa.go.
 	Corpus             string        `json:"corpus"`
 	Count              *int          `json:"count"`
+	Turns              int           `json:"turns"`
 	Categories         []Category    `json:"categories"`
 	Unanswerable       *Unanswerable `json:"unanswerable"`
 	UnanswerablePrompt string        `json:"unanswerable_prompt"`
@@ -77,8 +79,9 @@ type Recipe struct {
 	compiled *schema.Schema
 	perInput int
 	// Of kind qa: the documents, and for every record whether it is the unanswerable kind.
-	corpus       *corpus.Corpus
-	unanswerable []bool
+	corpus                               *corpus.Corpus
+	unanswerable                         []bool
+	answerableSchema, unanswerableSchema qa.ConversationSchema
 }
 
 var (
@@ -284,7 +287,7 @@ func (r *Recipe) validSeed() error {
 }
 
 func (r *Recipe) validateRecord(members map[string]any) error {
-	for _, name := range []string{"corpus", "count", "categories", "unanswerable", "unanswerable_prompt", "judge", "bridge"} {
+	for _, name := range []string{"corpus", "count", "turns", "categories", "unanswerable", "unanswerable_prompt", "judge", "bridge"} {
 		if _, set := members[name]; set {
 			return fmt.Errorf("%s is a member of qa recipes only", name)
 		}

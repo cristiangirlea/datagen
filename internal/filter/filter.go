@@ -17,6 +17,8 @@ type Record struct {
 	FinishReason string
 	// Document is what an answerable qa record was written from; nil for every other record.
 	Document *corpus.Document
+	// HistoryDocument supports all earlier turns, even for an unanswerable final question.
+	HistoryDocument *corpus.Document
 	// Judged is the judge's replies about the record, one for each document it was asked about; only the judge filter reads it.
 	Judged []JudgeReply
 }

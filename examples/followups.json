@@ -1,0 +1,21 @@
+{
+  "kind": "qa",
+  "name": "followups",
+  "endpoint": "http://localhost:8081/v1",
+  "model": {"id": "generator", "file_sha256": "REPLACE-WITH-THE-SHA256-OF-THE-MODEL-FILE", "family": "family-a"},
+  "sampling": {"temperature": 0.8, "top_p": 0.95, "max_tokens": 1024},
+  "seed": 7,
+  "corpus": "handbook.jsonl",
+  "count": 12,
+  "turns": 2,
+  "unanswerable": {"share": 0.25, "documents": 2},
+  "system": "Write a short conversation between a visitor and a lighthouse keeper. The visitor never mentions a document, handbook, source or conversation. The first answer establishes a topic. The visitor then asks a different question about it. The last question must use it, that, those or they instead of naming the subject. Start it with And and use at most eight words.",
+  "prompt": "{{document}}\n\nSave a second fact for the final question. Answer briefly and copy the supporting passage exactly.",
+  "unanswerable_prompt": "{{document}}\n\nIn history, ask about a rule from Document 1 and answer by copying one whole sentence from Document 1 exactly as both answer and quote. Only the final question should ask for a missing detail. Ask when that rule was introduced or who chose it. Never invent a date or name.",
+  "judge": {
+    "endpoint": "http://localhost:8081/v1",
+    "model": {"id": "judge", "file_sha256": "REPLACE-WITH-THE-SHA256-OF-THE-MODEL-FILE", "family": "family-b"},
+    "sampling": {"temperature": 0, "max_tokens": 64},
+    "rubric": "Check each answer against the quoted source. The last question must depend on earlier context. When the final question has no proposed answer, supported evaluates only the earlier answers and coherence. Missing information about the follow-up does not invalidate a supported history. Report whether the candidate or history supplies that information in answers."
+  }
+}

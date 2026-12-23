@@ -17,8 +17,8 @@ records against a schema) and for `qa` recipes (questions and answers over a cor
 documents), the bridge signals recorded for `qa` records, the judge pass, in which a second
 model checks a `qa` dataset, `datagen calibrate`, which measures the filters against labels,
 and `datagen corpus`, which builds a corpus from Markdown. A `task` recipe generates coding
-scenarios with fixed acceptance criteria and test commands. Multi-turn `qa` and automatic
-redaction through the bridge are still planned.
+scenarios with fixed acceptance criteria and test commands. QA recipes can generate
+follow-up questions. Automatic redaction through the bridge is still planned.
 
 ## Usage
 
@@ -237,7 +237,7 @@ The shape, beside `name`, `endpoint`, `sampling`, `seed` and `system` as above:
   documents (1 to 4) and is asked through `unanswerable_prompt`, where `{{document}}` is all of
   them, under the headings `Document 1:`, `Document 2:` when there are several.
 - There is no `schema` (and no `inputs` or `per_input`): the tool owns the schema of the reply.
-  It is `question`, `answer` and `quote` for an answerable record and `question` alone for an
+  For the final turn it is `question`, `answer` and `quote` for an answerable record and `question` alone for an
   unanswerable one, all non-empty strings and nothing else.
 - `model.family` is required: a short name of your choosing for the line of models the
   generator comes from (letters, digits, `_`, `-`). The judge must be of another one.
@@ -258,12 +258,13 @@ A record in `data.jsonl` is built by the tool from what it sampled and what the 
 ```
 
 An unanswerable record has `"answerable":false`, `"document_id":null`, the ids of its sampled
-documents in `document_ids`, and no `answer` or `quote`. The ids are the ones the tool sampled:
+documents in `document_ids`, and no top-level `answer` or `quote`. The ids are the ones the tool sampled:
 the model is never asked for one, and a reply that names one does not fit the schema.
 
 Four filters run, in this order: `complete` and `schema` as for a `record` recipe, then
-`grounded` (an answerable record's quote must be a passage of its document's text) and
-`duplicate` (a question that is byte for byte that of an earlier accepted record).
+`grounded` (every quote must be a passage of the first sampled document) and
+`duplicate` (a repeated question in the same conversation or an exact repeat of an earlier
+accepted question in the same context).
 
 A quote is a passage of the document when it is in the text byte for byte. A model seldom copies
 that exactly, so a quote also counts when it reads the same as a passage under four
@@ -282,6 +283,40 @@ to `data.jsonl` is then the first such passage in the document's own bytes, not 
 spelling of it (the reply as the model wrote it stays in the cache), so the quote of every
 record in `data.jsonl` is in its document byte for byte. The reject reasons, the manifest and
 the cache keys are the same as under a byte-for-byte check.
+
+#### Follow-up questions
+
+To try two turns, use [followups.json](examples/followups.json) beside
+[handbook.jsonl](examples/handbook.jsonl). Set the model details as for a single turn
+and run the recipe into a new dataset directory. The optional
+`turns` value is an integer from 1 to 4, including the final question. Omitting it or setting
+it to 1 keeps the original prompts, reply schemas and record format.
+
+One generation call writes one conversation. `count` counts conversations. For two or more
+turns, `history` holds exactly `turns - 1` exchanges in order, before the final question.
+For example, the following fields describe a two-turn conversation.
+
+```json
+{
+  "history": [
+    {"question": "When can visitors come?", "answer": "On Saturdays between ten and four.", "quote": "Visitors are welcome on Saturdays between ten and four."}
+  ],
+  "question": "How many of them can climb at once?",
+  "answer": "At most six.",
+  "quote": "No more than six may climb the tower at a time"
+}
+```
+
+The recipe prompt and `unanswerable.share` apply to the final question. Even when that
+question has no answer, every history answer needs a supporting quote from `document_ids[0]`.
+Datagen checks quote membership and saves the document's exact spelling. The separate judge
+checks support and whether the question follows from the earlier conversation.
+
+For exact duplicate checks and bridge embeddings, a multi-turn query is a JSON array of
+strings alternating earlier questions and answers, ending with the final question. Quotes
+and the final answer are excluded. The same follow-up can therefore occur in different
+contexts. The bridge's text limit applies to this whole query. Reranking still uses only
+the final answer, when present.
 
 The manifest
 also has `model.family` and, under `corpus`, the SHA-256 of the corpus file and its number of
@@ -464,7 +499,13 @@ is a pass of its own: serve the judge's model, then run it.
   values as one JSON object and told that they are data, not instructions.
 - A judge reply that is cut off or does not fit its schema rejects the record; it is never
   counted as agreement.
-- The judge returns a boolean verdict. Its separate output leaves the generated dataset intact.
+- For conversations the judge sees the history as well. A `supported` verdict covers all
+  answers, their quotes and the coherence of the follow-up. For an unanswerable final
+  question the judge receives the first document as `history_document` and each sampled
+  document in turn as `document`. Every reply must have both `"supported": true` for the
+  history and `"answers": false` for the history and candidate document in context.
+  The number of judge calls is unchanged.
+- The judge's separate output leaves the generated dataset intact.
 - The calls go through the same cache as generation, under the judge's endpoint and model file
   hash. It prints one line, for example
   `11 records judged, 9 kept, 2 rejected, 17 model calls, 0 cache hits`. A second pass makes
@@ -504,11 +545,10 @@ The labels file is written by hand, one JSON object per line, one line for each 
 ```
 
 - `index` is the record's `index`.
-- `grounded` is `true` when the record is what it claims: for an answerable record, its document
-  supports its answer; for an unanswerable one, none of its sampled documents answers its
-  question.
+- `grounded` is `true` when the source supports every answer in the record. For an
+  unanswerable final question, neither the history nor any sampled document may answer it.
 - `duplicate_of` is the `index` of an earlier record of the same `data.jsonl` that asks the same
-  thing, or `null`.
+  thing in context, or `null`.
 
 All three members are required and no other is allowed. A line that is not exactly that object,
 a record that is not in `data.jsonl`, a record labelled twice, or a `duplicate_of` that is not an

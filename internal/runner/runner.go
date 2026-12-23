@@ -288,16 +288,14 @@ func qaRecord(i int, sample recipe.Sample, reply qa.Reply) qa.Record {
 	return record
 }
 
-// storedRecord is an accepted record as both writers put it into data.jsonl: an answerable one quotes its document's own bytes, so a later pass finds the quote byte for byte.
+// Both writers store the first document's exact bytes for every quote.
 func storedRecord(i int, sample recipe.Sample, reply qa.Reply) (qa.Record, error) {
-	if sample.Answerable {
+	if sample.Answerable || sample.HasHistory {
 		document := sample.Documents[0]
-		passage, ok := qa.Passage(document.Text, reply.Quote)
-		if !ok {
+		if (sample.Answerable && reply.Quote == "") || !reply.Ground(document.Text, false) {
 			// The grounded filter accepted this record: a quote it cannot find here must not be stored as the model wrote it.
 			return qa.Record{}, fmt.Errorf("the quote of an accepted record is not in document %q", document.ID)
 		}
-		reply.Quote = passage
 	}
 	return qaRecord(i, sample, reply), nil
 }
@@ -347,9 +345,7 @@ func write(ctx context.Context, rec *recipe.Recipe, store *cache.Cache, keys []s
 		var sample recipe.Sample
 		if isQA {
 			sample = rec.Sample(i)
-			if sample.Answerable {
-				record.Document = &sample.Documents[0]
-			}
+			setSources(&record, sample)
 		}
 		verdict, err := chain.Apply(ctx, record)
 		if err != nil {
