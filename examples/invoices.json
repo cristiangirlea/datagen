@@ -1,0 +1,40 @@
+{
+  "kind": "record",
+  "name": "invoices",
+  "endpoint": "http://localhost:8081/v1",
+  "model": {"id": "gpt-oss-20b", "file_sha256": "REPLACE-WITH-THE-SHA256-OF-THE-MODEL-FILE"},
+  "sampling": {"temperature": 0.8, "top_p": 0.95, "max_tokens": 1024},
+  "seed": 3100,
+  "system": "Create synthetic domestic invoice inputs for software tests. Use only the listed products, quantities and net unit prices. Do not include names, identifiers, taxes or totals.",
+  "prompt": "Set market to {{market}}. A workshop ordered {{order}} for separate departments. Write two to four lines. A product may appear on multiple lines. Include fractional prices and vary quantities.",
+  "inputs": [
+    {"market": "RO-RON", "order": "packing supplies"},
+    {"market": "GB-GBP", "order": "packing supplies"},
+    {"market": "RO-RON", "order": "filing supplies"},
+    {"market": "GB-GBP", "order": "filing supplies"},
+    {"market": "RO-RON", "order": "a mix of packing and filing supplies"},
+    {"market": "GB-GBP", "order": "a mix of packing and filing supplies"}
+  ],
+  "per_input": 2,
+  "schema": {
+    "type": "object",
+    "properties": {
+      "market": {"enum": ["RO-RON", "GB-GBP"]},
+      "lines": {
+        "type": "array", "minItems": 2, "maxItems": 4,
+        "items": {
+          "type": "object",
+          "properties": {
+            "description": {"enum": ["Packing tape", "Cardboard box", "Paper roll", "Ring binder", "Index cards", "File folder"]},
+            "quantity": {"type": "integer", "minimum": 1, "maximum": 50},
+            "unit_price": {"enum": ["0.13", "0.50", "1.25", "2.49", "3.75", "4.99", "7.95", "10.01", "12.50"]}
+          },
+          "required": ["description", "quantity", "unit_price"],
+          "additionalProperties": false
+        }
+      }
+    },
+    "required": ["market", "lines"],
+    "additionalProperties": false
+  }
+}

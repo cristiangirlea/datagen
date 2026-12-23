@@ -126,6 +126,22 @@ stopped picks up where it ended.
   its own folder, since its corpus is read beside it: the folder is opened once, and a recipe
   that is not the same file there, such as a link to a file outside the folder, is refused.
 
+### Invoice inputs
+
+[invoices.json](examples/invoices.json) requests twelve synthetic orders, six each for
+`RO-RON` and `GB-GBP`. Copy the recipe, set the model file hash and endpoint, then run
+`datagen run invoices.json -o out/invoices --parallel 4`.
+
+Each record contains a `market` and two to four `lines`. A line has a catalog `description`,
+an integer `quantity` from 1 to 50 and a net `unit_price` written as a decimal string.
+Keep repeated products on separate lines. The schema limits the market to the two listed
+combinations. Check the actual counts before using the data, since a reply may choose
+the other market or be rejected.
+
+The application supplies synthetic parties, identifiers, dates and tax settings. It computes
+amounts and validates the resulting invoices. A schema pass alone makes no claim about
+tax compliance or acceptance by a filing service.
+
 ### A `task` recipe
 
 The [booking example](examples/docks.json) asks for four independent changes to the same
