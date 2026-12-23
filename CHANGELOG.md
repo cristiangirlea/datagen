@@ -53,6 +53,9 @@ All notable changes to this project are documented in this file. The format foll
 
 ### Changed
 
+- The [job posting recipe](examples/postings.json) now limits titles, employers and cities
+  to the sample values. Each posting lists three skills and has a description of at most
+  450 characters. Both salary bounds must be positive.
 - A `qa` record's quote no longer has to be copied byte for byte: it is accepted when it reads
   the same as a passage of its document with white space, dashes and quotation marks spelled one
   way (line breaks, a curly quotation mark, an en dash) and Markdown marks left out (backticks,
