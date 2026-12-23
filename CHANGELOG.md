@@ -17,6 +17,8 @@ All notable changes to this project are documented in this file. The format foll
 - `datagen run` accepts [`task` recipes](examples/docks.json) for coding evaluations.
   The recipe fixes each task's ID, requirements and test commands. The model writes a short
   scenario. Each accepted record contains the ID, prompt and commands. Datagen never runs them.
+- The [invoice recipe](examples/invoices.json) generates synthetic order lines for Romanian
+  and UK application tests. Unit prices are decimal strings. The application calculates taxes and totals.
 - `qa` recipes for `datagen run`: questions and answers over a corpus of documents (a JSONL file
   in the recipe's folder). Documents and weighted categories are sampled from the seed, a stated
   share of the questions is deliberately unanswerable, and each accepted answerable question
