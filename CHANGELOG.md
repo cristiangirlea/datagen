@@ -14,6 +14,9 @@ All notable changes to this project are documented in this file. The format foll
   directory written once: `data.jsonl`, `rejects.jsonl` (each reject with its filter and reason)
   and `manifest.json` (recipe and model hashes, counts and the acceptance rate per filter).
   `--parallel` sets the requests in flight and `--cache` the cache directory.
+- `datagen run` accepts [`task` recipes](examples/docks.json) for coding evaluations.
+  The recipe fixes each task's ID, requirements and test commands. The model writes a short
+  scenario. Each accepted record contains the ID, prompt and commands. Datagen never runs them.
 - `qa` recipes for `datagen run`: questions and answers over a corpus of documents (a JSONL file
   in the recipe's folder). Documents and weighted categories are sampled from the seed, a stated
   share of the questions is deliberately unanswerable, and each accepted answerable question
