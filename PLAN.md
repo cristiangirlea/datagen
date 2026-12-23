@@ -261,9 +261,12 @@ recipe ─► source ─► sample (seeded) ─► generate (schema-constrained)
   generate a small dataset at runtime and check scoring and the offline worker. The full
   ONNX comparison is informational. A different document that answers the question receives
   no credit in this measure.
-- `task` recipes support one generated scenario per fixed ID, requirement and gate. The
-  [booking recipe](examples/docks.json) covers cancellation, rescheduling, availability and
-  usage. The consumer still needs to run the generated tasks against its application tests.
+- [x] The [booking recipe](examples/docks.json) supplies fixed requirements and test commands
+  for four generated coding tasks. The [booking suite](https://github.com/cristiangirlea/hrn-evals/blob/82cc7926b6d3eb3318014d01e2f825fc24e8f4d3/suites/golden/docks.json)
+  covers cancellation, rescheduling, availability and usage. Its [offline CI tests](https://github.com/cristiangirlea/hrn-evals/blob/82cc7926b6d3eb3318014d01e2f825fc24e8f4d3/scripts/docks_test.go)
+  run the checks against the unchanged service, a working implementation and ten faulty
+  variants. The [first local comparison](https://github.com/cristiangirlea/hrn-evals/pull/153)
+  ran each task once on each of two agents. Both passed all four. Live runs stay outside CI.
 - `record` recipes: invoices (gated by an invoicing app's own validation), job postings.
 - Multi-turn `qa`.
 - **Done when:** each consumer runs its new eval or tests on generated data in its own CI.
