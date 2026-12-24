@@ -63,10 +63,12 @@ type BridgeInfo struct {
 
 // JudgeInfo names the judge and the dataset it judged, by the hash of that dataset's manifest.
 type JudgeInfo struct {
-	Endpoint            string    `json:"endpoint"`
-	Model               ModelInfo `json:"model"`
-	Sampling            Sampling  `json:"sampling"`
-	InputManifestSHA256 string    `json:"input_manifest_sha256"`
+	Endpoint string    `json:"endpoint"`
+	Model    ModelInfo `json:"model"`
+	Sampling Sampling  `json:"sampling"`
+	// InstructionsSHA256 is of the tool's own instructions and reply schemas: other ones give other verdicts. Empty in a dataset judged before it was recorded.
+	InstructionsSHA256  string `json:"instructions_sha256"`
+	InputManifestSHA256 string `json:"input_manifest_sha256"`
 }
 
 type RecipeInfo struct {
@@ -239,6 +241,8 @@ func (d *Dir) manifest() ([]byte, error) {
 		return nil, another("is a generated dataset's, not a judged one's")
 	case m.Corpus != nil && m.Corpus.SHA256 != d.want.Corpus:
 		return nil, another("is of another corpus")
+	case d.want.Judge != nil && m.Judge != nil && m.Judge.InstructionsSHA256 != d.want.Judge.InstructionsSHA256:
+		return nil, another("is of a judge with other instructions, from another version of datagen")
 	case d.want.Judge != nil && !reflect.DeepEqual(m.Judge, d.want.Judge):
 		return nil, another("is of another judge or of another input")
 	}
@@ -288,7 +292,8 @@ func ours(text []byte) (Manifest, bool) {
 	case "qa":
 		ok = ok && m.Corpus != nil && isSHA256(m.Corpus.SHA256) && m.Corpus.Documents >= 0 && m.Model.Family != "" &&
 			(m.Bridge == nil || (m.Bridge.Endpoint != "" && validBridgeModel(m.Bridge.RerankModel) && validBridgeModel(m.Bridge.EmbedModel))) &&
-			(m.Judge == nil || (m.Judge.Endpoint != "" && m.Judge.Model.ID != "" && m.Judge.Model.Family != "" && isSHA256(m.Judge.InputManifestSHA256)))
+			(m.Judge == nil || (m.Judge.Endpoint != "" && m.Judge.Model.ID != "" && m.Judge.Model.Family != "" &&
+				(m.Judge.InstructionsSHA256 == "" || isSHA256(m.Judge.InstructionsSHA256)) && isSHA256(m.Judge.InputManifestSHA256)))
 	default:
 		ok = false
 	}
@@ -564,9 +569,9 @@ func OpenInput(dir, recipeSHA256 string) (*Input, error) {
 	return openInput(dir, Expect{Recipe: recipeSHA256})
 }
 
-// OpenJudged is OpenInput for the judged dataset of the input whose manifest.json has the SHA-256 inputManifestSHA256.
-func OpenJudged(dir, recipeSHA256, inputManifestSHA256 string) (*Input, error) {
-	return openInput(dir, Expect{Recipe: recipeSHA256, Judged: true, Judge: &JudgeInfo{InputManifestSHA256: inputManifestSHA256}})
+// OpenJudged is OpenInput for the judged dataset of the input whose manifest.json has the SHA-256 inputManifestSHA256, by a judge with these instructions.
+func OpenJudged(dir, recipeSHA256, inputManifestSHA256, instructionsSHA256 string) (*Input, error) {
+	return openInput(dir, Expect{Recipe: recipeSHA256, Judged: true, Judge: &JudgeInfo{InputManifestSHA256: inputManifestSHA256, InstructionsSHA256: instructionsSHA256}})
 }
 
 func openInput(dir string, want Expect) (*Input, error) {
@@ -626,6 +631,8 @@ func (d *Dir) inputManifest() ([]byte, error) {
 		return nil, errors.New("the dataset is a generated one, not a judged one")
 	case d.want.Judged && m.Judge.InputManifestSHA256 != d.want.Judge.InputManifestSHA256:
 		return nil, errors.New("the judged dataset is of another input: its manifest names another input manifest")
+	case d.want.Judged && m.Judge.InstructionsSHA256 != d.want.Judge.InstructionsSHA256:
+		return nil, errors.New("the judge had other instructions, from another version of datagen: judge the input again into a new directory")
 	}
 	return text, nil
 }

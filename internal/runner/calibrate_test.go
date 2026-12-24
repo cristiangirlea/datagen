@@ -277,9 +277,9 @@ func judgedSpace(t *testing.T) (s *bridgeSpace, lines []calibrationLine, rejecte
 	s.sc.setJudge(func(index int, document string, a asked) (string, string) {
 		switch index {
 		case rejectedAnswerable:
-			return `{"supported":false}`, "stop"
+			return `{"reason":"r","supported":false}`, "stop"
 		case rejectedUnanswerable:
-			return `{"answers":true}`, "stop"
+			return `{"reason":"r","answers":true}`, "stop"
 		}
 		return "", ""
 	})
@@ -788,9 +788,9 @@ func judgeReject(t *testing.T, recipeFile string, index int, raw string) dataset
 	}
 	sample := rec.Sample(index)
 	record := asRecord(index, sample, []byte(raw))
-	reply, asked := `{"answers":true}`, len(sample.Documents)
+	reply, asked := `{"reason":"r","answers":true}`, len(sample.Documents)
 	if sample.Answerable {
-		reply, asked = `{"supported":false}`, 1
+		reply, asked = `{"reason":"r","supported":false}`, 1
 	}
 	var replies []string
 	for n := range asked {
@@ -808,7 +808,7 @@ func TestJudgeRepliesAboutDocumentsOfTheSameTextAreOne(t *testing.T) {
 	// Two documents of the same text are one request, one cached reply: cut off together or not at all.
 	same := recipe.Sample{Documents: []corpus.Document{{ID: "a", Text: "the text"}, {ID: "b", Text: "the text"}}}
 	other := recipe.Sample{Documents: []corpus.Document{{ID: "a", Text: "the text"}, {ID: "b", Text: "another text"}}}
-	answers, not := `{"answers":true}`, `{"answers":false}`
+	answers, not := `{"reason":"r","answers":true}`, `{"reason":"r","answers":false}`
 	cutA := `the judge's reply about document "a" does not count: finish_reason is not "stop"`
 	for _, tc := range []struct {
 		name    string

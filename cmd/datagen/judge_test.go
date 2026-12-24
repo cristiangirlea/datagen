@@ -100,10 +100,10 @@ func newQAServer(t *testing.T) *qaServer {
 		switch {
 		case request.ResponseFormat.JSONSchema.Name == "verdict" && strings.Contains(schema, "supported"):
 			s.judged.Add(1)
-			content = `{"supported":false}`
+			content = `{"reason":"r","supported":false}`
 		case request.ResponseFormat.JSONSchema.Name == "verdict":
 			s.judged.Add(1)
-			content = `{"answers":false}`
+			content = `{"reason":"r","answers":false}`
 		case strings.Contains(schema, `"answer"`):
 			s.generated.Add(1)
 			content = `{"question":"` + question + `","answer":"ANSWER","quote":"` + quote + `"}`
@@ -170,7 +170,7 @@ func writeQARecipe(t *testing.T, dir, endpoint string) string {
   "judge": {
     "endpoint": "` + endpoint + `/v1",
     "model": {"id": "judge", "file_sha256": "00000000000000000000000000000000000000000000000000000000000000bb", "family": "family-b"},
-    "sampling": {"max_tokens": 16}
+    "sampling": {"max_tokens": 256}
   }
 }`
 	recipe := filepath.Join(dir, "handbook.json")

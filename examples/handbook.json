@@ -19,7 +19,7 @@
   "judge": {
     "endpoint": "http://127.0.0.1:8081/v1",
     "model": {"id": "judge", "file_sha256": "REPLACE-WITH-THE-SHA256-OF-THE-MODEL-FILE", "family": "family-b"},
-    "sampling": {"temperature": 0, "max_tokens": 32},
+    "sampling": {"temperature": 0, "max_tokens": 400},
     "rubric": "An answer that adds a fact the document does not state is not supported."
   }
 }
