@@ -244,7 +244,7 @@ recipe ─► source ─► sample (seeded) ─► generate (schema-constrained)
   for a section still too long, at paragraphs, then lines), so every document is scored whole;
   a run keeps stopping on a longer one, which is then the recipe author's error.
 
-### [ ] P3: the consumers
+### [x] P3: the consumers
 - [x] Bridge [source retrieval evaluation](https://github.com/cristiangirlea/php-python-ai-bridge/blob/f2ece843bd2b397bc429bb8628f936ee63cde9e1/docs/testing.md#source-retrieval-for-generated-questions)
   on the P2 generation output before the judge pass. Of 311 accepted questions, 239 had a
   reference document and 72 had none. Only the 239 count toward recall. The local ONNX run
@@ -271,10 +271,12 @@ recipe ─► source ─► sample (seeded) ─► generate (schema-constrained)
   CI tests six Romanian and six UK records. It computes amounts, runs the country validators
   and checks that writing and reading UBL preserves all 45 lines and the invoice totals.
   Two missing-identifier controls exercise rejection. No documents go to a filing service.
-- [Job postings](examples/postings.json) for matching tests. A local run produced six
-  distinct full-time postings, two per occupation. Across three fictional profiles the
-  matching occupation ranked first on all six. The local tests also checked employer
-  exclusions and salary limits. The consumer's CI check is pending.
+- [x] [Job postings](examples/postings.json) for matching tests. A local run produced six
+  distinct full-time postings, two per occupation. The consuming application's CI scores them
+  against three fictional profiles. Each profile's own two postings must rank above the other
+  four, and a skill removed from a posting must stop matching. It also checks employer
+  exclusions and salary limits. The occupations are far apart, so this says nothing about
+  ranking close alternatives.
 - [x] [Multi-turn QA](examples/followups.json). A recipe requests one to four turns
   per conversation. One call generates the history and final turn together. Keeping the
   last question at the top level preserves single-turn datasets and lets a follow-up
