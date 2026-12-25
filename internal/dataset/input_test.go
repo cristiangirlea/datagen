@@ -28,7 +28,7 @@ func qaManifest() Manifest {
 
 func judgedManifest() Manifest {
 	m := qaManifest()
-	m.Judge = &JudgeInfo{Endpoint: "http://127.0.0.1:8082/v1", Model: ModelInfo{ID: "judge", FileSHA256: otherRecipeSHA, Family: "family-b"}, Sampling: Sampling{MaxTokens: 16}, InputManifestSHA256: recipeSHA}
+	m.Judge = &JudgeInfo{Endpoint: "http://127.0.0.1:8082/v1", Model: ModelInfo{ID: "judge", FileSHA256: otherRecipeSHA, Family: "family-b"}, Sampling: Sampling{MaxTokens: 16}, InstructionsSHA256: corpusSHA, InputManifestSHA256: recipeSHA}
 	return m
 }
 
@@ -108,6 +108,7 @@ func TestDirectoryOfAnotherCorpusOrAnotherPassIsRefused(t *testing.T) {
 	const judgedOnes = "the directory holds another dataset: manifest.json is a judged dataset's" + elsewhereText
 	const generatedOnes = "the directory holds another dataset: manifest.json is a generated dataset's, not a judged one's" + elsewhereText
 	const anotherJudge = "the directory holds another dataset: manifest.json is of another judge or of another input" + elsewhereText
+	const otherInstructions = "the directory holds another dataset: manifest.json is of a judge with other instructions, from another version of datagen" + elsewhereText
 	// byJudge is what a judge pass expects: the judge of judgedManifest and its input, with one thing changed.
 	byJudge := func(edit func(*JudgeInfo)) Expect {
 		judge := *judgedManifest().Judge
@@ -138,7 +139,9 @@ func TestDirectoryOfAnotherCorpusOrAnotherPassIsRefused(t *testing.T) {
 		{"another judge's family", judged, byJudge(func(j *JudgeInfo) { j.Model.Family = "family-c" }), anotherJudge},
 		{"another judge's sampling", judged, byJudge(func(j *JudgeInfo) { j.Sampling.MaxTokens = 17 }), anotherJudge},
 		{"a judge with a temperature", judged, byJudge(func(j *JudgeInfo) { j.Sampling.Temperature = new(float64) }), anotherJudge},
+		{"a judge with other instructions", judged, byJudge(func(j *JudgeInfo) { j.InstructionsSHA256 = otherCorpusSHA }), otherInstructions},
 		{"another input", judged, byJudge(func(j *JudgeInfo) { j.InputManifestSHA256 = otherCorpusSHA }), anotherJudge},
+		{"a judge named for a generated dataset", generated, Expect{Recipe: recipeSHA, Corpus: corpusSHA, Judge: judgedManifest().Judge}, anotherJudge},
 		{"a judge pass, by its judge, into a generated directory", generated, byJudge(func(*JudgeInfo) {}), generatedOnes},
 	}
 	for _, tc := range cases {
@@ -199,6 +202,8 @@ func TestManifestsOfEachKindAreRecognised(t *testing.T) {
 		{"a judge without an endpoint", change(judgedManifest(), func(m *Manifest) { m.Judge.Endpoint = "" }), false},
 		{"a judge without a model id", change(judgedManifest(), func(m *Manifest) { m.Judge.Model.ID = "" }), false},
 		{"a judge without a family", change(judgedManifest(), func(m *Manifest) { m.Judge.Model.Family = "" }), false},
+		{"a judge from before the instructions were recorded", change(judgedManifest(), func(m *Manifest) { m.Judge.InstructionsSHA256 = "" }), true},
+		{"a judge with an instructions hash that is none", change(judgedManifest(), func(m *Manifest) { m.Judge.InstructionsSHA256 = "cc33" }), false},
 		{"a judge without the input's hash", change(judgedManifest(), func(m *Manifest) { m.Judge.InputManifestSHA256 = "" }), false},
 		{"a kind of later", change(qaManifest(), func(m *Manifest) { m.Recipe.Kind = "task" }), false},
 		{"a qa dataset with a bridge", change(qaManifest(), func(m *Manifest) {
@@ -328,7 +333,7 @@ func TestOpenInput(t *testing.T) {
 	t.Run("a judged dataset opened as one", func(t *testing.T) {
 		dir := t.TempDir()
 		publish(t, dir, Expect{Recipe: recipeSHA, Corpus: corpusSHA, Judged: true}, judgedManifest(), line, rejects)
-		in, err := OpenJudged(dir, recipeSHA, recipeSHA)
+		in, err := OpenJudged(dir, recipeSHA, recipeSHA, corpusSHA)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -352,7 +357,7 @@ func TestOpenInput(t *testing.T) {
 			} else {
 				publish(t, dir, Expect{Recipe: recipeSHA, Corpus: corpusSHA}, qaManifest(), line, rejects)
 			}
-			in, err := OpenJudged(dir, tc.recipe, tc.input)
+			in, err := OpenJudged(dir, tc.recipe, tc.input, corpusSHA)
 			if err == nil {
 				in.Close()
 				t.Fatal("the directory was accepted")

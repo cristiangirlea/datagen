@@ -34,7 +34,7 @@ const qaBase = `{
   "judge": {
     "endpoint": "http://127.0.0.1:8082/v1/",
     "model": {"id": "judge", "file_sha256": "00000000000000000000000000000000000000000000000000000000000000CD", "family": "family-b"},
-    "sampling": {"temperature": 0, "max_tokens": 16},
+    "sampling": {"temperature": 0, "max_tokens": 300},
     "rubric": "Be strict."
   }
 }`
@@ -190,11 +190,12 @@ func TestParseQARefuses(t *testing.T) {
 		{"a judge file hash that is none", swap(t, qaBase, `00000000000000000000000000000000000000000000000000000000000000CD`, `REPLACE-WITH-THE-SHA256-OF-THE-MODEL-FILE`), "judge.model.file_sha256 must be 64 hex characters"},
 		{"a judge without a family", swap(t, qaBase, `, "family": "family-b"`, ``), "judge.model.family is missing"},
 		{"a judge family that is no name", swap(t, qaBase, `"family": "family-b"`, `"family": "family b"`), "judge.model.family must be 1 to 64 letters, digits, '_' or '-'"},
-		{"a judge without max_tokens", swap(t, qaBase, `{"temperature": 0, "max_tokens": 16}`, `{"temperature": 0}`), "judge.sampling.max_tokens must be positive"},
+		{"a judge without max_tokens", swap(t, qaBase, `{"temperature": 0, "max_tokens": 300}`, `{"temperature": 0}`), "judge.sampling.max_tokens must be positive"},
+		{"a judge without room for its reason", swap(t, qaBase, `"max_tokens": 300`, `"max_tokens": 255`), "judge.sampling.max_tokens must be at least 256"},
 		{"a rubric that is too long", swap(t, qaBase, `"Be strict."`, `"`+strings.Repeat("r", 16<<10+1)+`"`), "judge.rubric must be at most 16384 bytes"},
 		{"an unknown field of the judge", swap(t, qaBase, `"rubric": "Be strict."`, `"rubric": "Be strict.", "threshold": 0.5`), `unknown field "threshold"`},
 		{"a field of the judge's model in capitals", swap(t, qaBase, `"id": "judge"`, `"ID": "judge"`), `unknown field "ID"`},
-		{"a field of the judge's sampling in capitals", swap(t, qaBase, `"max_tokens": 16`, `"Max_Tokens": 16`), `unknown field "Max_Tokens"`},
+		{"a field of the judge's sampling in capitals", swap(t, qaBase, `"max_tokens": 300`, `"Max_Tokens": 300`), `unknown field "Max_Tokens"`},
 		{"a member of the judge twice", swap(t, qaBase, `"rubric": "Be strict."`, `"rubric": "Be strict.", "rubric": "Be lenient."`), "$.judge.rubric: duplicate member"},
 		{"qa as task", swap(t, qaBase, `"kind": "qa"`, `"kind": "task"`), "tasks must contain"},
 	}
@@ -423,7 +424,7 @@ func TestJudgeWith(t *testing.T) {
 	if judge.Endpoint != "https://judge.example.invalid/v1" || judge.Model.ID != "other-judge" || judge.Model.FileSHA256 != strings.ToLower(otherHash) || judge.Model.Family != "family-c" {
 		t.Errorf("with every override: %+v", judge)
 	}
-	if judge.Rubric != "Be strict." || judge.Sampling.MaxTokens != 16 {
+	if judge.Rubric != "Be strict." || judge.Sampling.MaxTokens != 300 {
 		t.Errorf("an override changed what it does not name: %+v", judge)
 	}
 	if r.Judge.Model.ID != "judge" || r.Judge.Endpoint != "http://127.0.0.1:8082/v1" {

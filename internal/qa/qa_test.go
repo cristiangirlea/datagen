@@ -87,11 +87,15 @@ func TestSchemas(t *testing.T) {
 		{"an unanswerable reply", Unanswerable, `{"question":"q"}`, true},
 		{"an answer to an unanswerable question", Unanswerable, `{"question":"q","answer":"a"}`, false},
 		{"an empty question", Unanswerable, `{"question":""}`, false},
-		{"supported", Supported, `{"supported":false}`, true},
-		{"supported as text", Supported, `{"supported":"true"}`, false},
-		{"supported with a reason", Supported, `{"supported":true,"why":"x"}`, false},
-		{"answers", Answers, `{"answers":true}`, true},
-		{"the other verdict's member", Answers, `{"supported":true}`, false},
+		{"supported", Supported, `{"reason":"r","supported":false}`, true},
+		{"supported as text", Supported, `{"reason":"r","supported":"true"}`, false},
+		{"supported with one more member", Supported, `{"reason":"r","supported":true,"why":"x"}`, false},
+		{"answers", Answers, `{"reason":"r","answers":true}`, true},
+		{"supported without a reason", Supported, `{"supported":true}`, false},
+		{"answers without a reason", Answers, `{"answers":true}`, false},
+		{"a conversation's verdict", ContextVerdict, `{"reason":"r","supported":true,"answers":false}`, true},
+		{"a conversation's verdict without a reason", ContextVerdict, `{"supported":true,"answers":false}`, false},
+		{"the other verdict's member", Answers, `{"reason":"r","supported":true}`, false},
 	}
 	for _, tc := range cases {
 		value, err := schema.Decode([]byte(tc.content))
@@ -151,6 +155,15 @@ func TestLineWithSignals(t *testing.T) {
 	for _, line := range []string{`{"nearest_index":1}`, `{"nearest_similarity":0.5}`, `{"rerank_score":"0.5"}`, `{"nearest_index":1.5,"nearest_similarity":0.5}`, `[]`, ``} {
 		if _, err := ParseSignals([]byte(line)); err == nil {
 			t.Errorf("ParseSignals(%q) gave no error", line)
+		}
+	}
+}
+
+// The model server writes the members in the schema's order: a verdict in front of its reason would be decided without it.
+func TestTheJudgeGivesItsReasonFirst(t *testing.T) {
+	for _, text := range []string{SupportedSchema, AnswersSchema, ContextVerdictSchema} {
+		if !strings.HasPrefix(text, `{"type":"object","properties":{"reason":`) {
+			t.Errorf("the reason is not the first member of %s", text)
 		}
 	}
 }

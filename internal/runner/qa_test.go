@@ -108,7 +108,7 @@ func qaRecipeText(generator, judge string) string {
   "judge": {
     "endpoint": "` + judge + `/v1",
     "model": {"id": "judge", "file_sha256": "` + judgeSHA + `", "family": "family-b"},
-    "sampling": {"temperature": 0, "max_tokens": 16},
+    "sampling": {"temperature": 0, "max_tokens": 256},
     "rubric": "Be strict."
   }
 }`
@@ -212,9 +212,9 @@ func (sc *script) answer(c call) (int, string) {
 			}
 		}
 		if strings.Contains(a.Schema, "supported") {
-			return 200, completion(`{"supported":true}`, "stop")
+			return 200, completion(`{"reason":"r","supported":true}`, "stop")
 		}
-		return 200, completion(`{"answers":false}`, "stop")
+		return 200, completion(`{"reason":"r","answers":false}`, "stop")
 	}
 	if generate != nil {
 		if content, finish := generate(index, a); finish != "" {
@@ -854,25 +854,25 @@ func TestJudge(t *testing.T) {
 	s.sc.setJudge(func(index int, document string, a asked) (string, string) {
 		switch index {
 		case answerable[0]:
-			return `{"supported":false}`, "stop"
+			return `{"reason":"r","supported":false}`, "stop"
 		case answerable[1]:
-			return `{"supported":tr`, "length"
+			return `{"reason":"r","supported":tr`, "length"
 		case answerable[2]:
-			return `{"supported":"yes"}`, "stop"
+			return `{"reason":"r","supported":"yes"}`, "stop"
 		case unanswerable[0]:
 			if second(index, document) {
-				return `{"answers":true}`, "stop"
+				return `{"reason":"r","answers":true}`, "stop"
 			}
 		case unanswerable[1]:
-			return `{"answers":true}`, "stop"
+			return `{"reason":"r","answers":true}`, "stop"
 		case unanswerable[2]:
 			if second(index, document) {
-				return `{"answers":true}`, "stop"
+				return `{"reason":"r","answers":true}`, "stop"
 			}
 			return `Document one does not say.`, "stop"
 		case unanswerable[3]:
 			if !second(index, document) {
-				return `{"answers":fal`, "length"
+				return `{"reason":"r","answers":fal`, "length"
 			}
 		}
 		return "", ""
@@ -933,6 +933,7 @@ func TestJudge(t *testing.T) {
 		Endpoint:            s.f.URL + "/v1",
 		Model:               dataset.ModelInfo{ID: "judge", FileSHA256: judgeSHA, Family: "family-b"},
 		Sampling:            out.Judge.Sampling,
+		InstructionsSHA256:  instructionsSHA256,
 		InputManifestSHA256: hashOf(input[2]),
 	}
 	wantManifest.Counts = dataset.Counts{Records: 12, Accepted: 4, Rejected: 8}
@@ -941,10 +942,10 @@ func TestJudge(t *testing.T) {
 	if !reflect.DeepEqual(out, wantManifest) {
 		t.Errorf("judged manifest %+v\nwant            %+v", out, wantManifest)
 	}
-	if out.Judge.Sampling.MaxTokens != 16 || out.Judge.Sampling.Temperature == nil || *out.Judge.Sampling.Temperature != 0 || out.Model.Family != "family-a" || out.Model.ID != "generator" {
+	if out.Judge.Sampling.MaxTokens != 256 || out.Judge.Sampling.Temperature == nil || *out.Judge.Sampling.Temperature != 0 || out.Model.Family != "family-a" || out.Model.ID != "generator" {
 		t.Errorf("judged manifest: judge %+v, generator %+v", out.Judge, out.Model)
 	}
-	wantJudge := "  \"judge\": {\n    \"endpoint\": \"" + s.f.URL + "/v1\",\n    \"model\": {\n      \"id\": \"judge\",\n      \"file_sha256\": \"" + judgeSHA + "\",\n      \"family\": \"family-b\"\n    },\n    \"sampling\": {\n      \"temperature\": 0,\n      \"max_tokens\": 16\n    },\n    \"input_manifest_sha256\": \"" + hashOf(input[2]) + "\"\n  },\n"
+	wantJudge := "  \"judge\": {\n    \"endpoint\": \"" + s.f.URL + "/v1\",\n    \"model\": {\n      \"id\": \"judge\",\n      \"file_sha256\": \"" + judgeSHA + "\",\n      \"family\": \"family-b\"\n    },\n    \"sampling\": {\n      \"temperature\": 0,\n      \"max_tokens\": 256\n    },\n    \"instructions_sha256\": \"" + instructionsSHA256 + "\",\n    \"input_manifest_sha256\": \"" + hashOf(input[2]) + "\"\n  },\n"
 	if !strings.Contains(judged[2], wantJudge) {
 		t.Errorf("judged manifest.json lacks %s:\n%s", wantJudge, judged[2])
 	}
@@ -968,7 +969,7 @@ func TestJudge(t *testing.T) {
 		line := lines[index]
 		document := mentioned(a.User)[0]
 		perRecord[index] = append(perRecord[index], document.ID)
-		if a.Model != "judge" || a.Body["max_tokens"] != float64(16) || a.Body["temperature"] != float64(0) {
+		if a.Model != "judge" || a.Body["max_tokens"] != float64(256) || a.Body["temperature"] != float64(0) {
 			t.Errorf("record %d: the judge request %s", index, c.Body)
 		}
 		if *line.Answerable {
@@ -1007,7 +1008,7 @@ func TestJudgeTwiceMakesNoCallsAndWritesTheSameBytes(t *testing.T) {
 	generatedForJudge(t, s)
 	s.sc.setJudge(func(index int, document string, a asked) (string, string) {
 		if index == answerable[0] {
-			return `{"supported":false}`, "stop"
+			return `{"reason":"r","supported":false}`, "stop"
 		}
 		return "", ""
 	})
@@ -1768,7 +1769,7 @@ func TestJudgeRefusesAnInputThatAgreesOnlyWithItself(t *testing.T) {
 		}},
 		{"a reject with replies of a judge", func(t *testing.T, s *qaSpace, _ int) string {
 			s.rewrite("rejects.jsonl", func(text string) string {
-				return strings.TrimSuffix(text, "}\n") + `,"judge_replies":["{\"supported\":true}"]}` + "\n"
+				return strings.TrimSuffix(text, "}\n") + `,"judge_replies":["{\"reason\":\"r\",\"supported\":true}"]}` + "\n"
 			})
 			return "input directory: rejects.jsonl line 1" + notAReject
 		}},
@@ -1876,7 +1877,7 @@ func TestInputSwappedBetweenThePhasesIsNotPublished(t *testing.T) {
 			s.sc.setJudge(func(_ int, _ string, a asked) (string, string) {
 				if strings.Contains(a.User, other) {
 					sawSwapped.Store(true)
-					return `{"supported":false}`, "stop"
+					return `{"reason":"r","supported":false}`, "stop"
 				}
 				return "", ""
 			})
@@ -1930,6 +1931,7 @@ func passOver(t *testing.T, s *qaSpace) (*pass, *dataset.Dir) {
 		Endpoint:            judge.Endpoint,
 		Model:               dataset.ModelInfo{ID: judge.Model.ID, FileSHA256: judge.Model.FileSHA256, Family: judge.Model.Family},
 		Sampling:            dataset.Sampling{Temperature: judge.Sampling.Temperature, MaxTokens: judge.Sampling.MaxTokens},
+		InstructionsSHA256:  instructionsSHA256,
 		InputManifestSHA256: in.ManifestSHA256,
 	}
 	out, err := dataset.OpenFor(s.judged, dataset.Expect{Recipe: rec.Hash, Corpus: rec.Documents().SHA256, Judged: true, Judge: info})
@@ -2069,7 +2071,7 @@ func TestEveryJudgeContractInputCausesNewRequests(t *testing.T) {
   "judge": {
     "endpoint": "` + s.f.URL + `/v1",
     "model": {"id": "judge", "file_sha256": "` + judgeSHA + `", "family": "family-b"},
-    "sampling": {"temperature": 0, "max_tokens": 16},
+    "sampling": {"temperature": 0, "max_tokens": 256},
     "rubric": "Be strict."
   }
 }`
@@ -2126,7 +2128,7 @@ func TestEveryJudgeContractInputCausesNewRequests(t *testing.T) {
 		{"the rubric", edited(`"rubric": "Be strict."`, `"rubric": "Be lenient."`), corpusText(door), recipe.JudgeOverride{}},
 		{"the judge's temperature", edited(`"temperature": 0,`, `"temperature": 0.5,`), corpusText(door), recipe.JudgeOverride{}},
 		{"the judge's top_p", edited(`"temperature": 0,`, `"temperature": 0, "top_p": 0.9,`), corpusText(door), recipe.JudgeOverride{}},
-		{"the judge's max_tokens", edited(`"max_tokens": 16`, `"max_tokens": 17`), corpusText(door), recipe.JudgeOverride{}},
+		{"the judge's max_tokens", edited(`"max_tokens": 256`, `"max_tokens": 257`), corpusText(door), recipe.JudgeOverride{}},
 		{"the record's seed", edited(`"seed": 100`, `"seed": 101`), corpusText(door), recipe.JudgeOverride{}},
 		{"the document's text", base, string(otherDocument) + "\n", recipe.JudgeOverride{}},
 	}
@@ -2238,11 +2240,11 @@ func TestJudgeRejectKeepsWhatTheJudgeReplied(t *testing.T) {
 	said := func(index int, document string) string {
 		switch index {
 		case answerable[0]:
-			return `{"supported":true,"note":"` + note + `"}`
+			return `{"reason":"r","supported":true,"note":"` + note + `"}`
 		case answerable[1]:
-			return `{"supported":false}`
+			return `{"reason":"` + note + `","supported":false}`
 		case unanswerable[0]:
-			return `{"answers":false,"about":"` + document + ` ` + note + `"}`
+			return `{"reason":"r","answers":false,"about":"` + document + ` ` + note + `"}`
 		}
 		return ""
 	}
@@ -2296,8 +2298,8 @@ func TestJudgeRejectKeepsWhatTheJudgeReplied(t *testing.T) {
 	if kept != 4 {
 		t.Errorf("%d replies kept, want one for each answerable record and two for the unanswerable one", kept)
 	}
-	// The member that only the judge chose is in its reply, and nowhere else in the directory.
-	if strings.Count(judged[1], note) != 3 || strings.Contains(judged[0]+judged[2], note) {
+	// What only the judge wrote, a reason or a member of its own, is in its reply and nowhere else in the directory.
+	if strings.Count(judged[1], note) != 4 || strings.Contains(judged[0]+judged[2], note) {
 		t.Errorf("the judge's own text is in rejects.jsonl %d times, want 3, and in the other two files: %v", strings.Count(judged[1], note), strings.Contains(judged[0]+judged[2], note))
 	}
 }
@@ -2306,7 +2308,7 @@ func TestJudgedDirectoryOfAnotherSamplingOfTheJudgeIsRefusedBeforeAnyCall(t *tes
 	const another = "output directory: the directory holds another dataset: manifest.json is of another judge or of another input; use a new directory, or remove data.jsonl, rejects.jsonl and manifest.json"
 	// Each is one sampling value of the judge in the judged manifest; everything else in it is this pass's.
 	for name, edit := range map[string][2]string{
-		"another max_tokens":                   {"\"max_tokens\": 16", "\"max_tokens\": 17"},
+		"another max_tokens":                   {"\"max_tokens\": 256", "\"max_tokens\": 257"},
 		"another temperature":                  {"\"temperature\": 0,\n", "\"temperature\": 0.5,\n"},
 		"a top_p the judge's sampling has not": {"\"temperature\": 0,\n", "\"temperature\": 0,\n      \"top_p\": 0.9,\n"},
 	} {
@@ -2532,5 +2534,71 @@ func TestStoredRecordQuotesItsDocumentOrIsAnError(t *testing.T) {
 	sample.Answerable = false
 	if stored, err := storedRecord(4, sample, qa.Reply{Question: "Q?"}); err != nil || !reflect.DeepEqual(stored.Reply, qa.Reply{Question: "Q?"}) {
 		t.Errorf("an unanswerable record: %+v, %v", stored, err)
+	}
+}
+
+func TestEveryJudgeInstructionAsksForAShortReasonFirst(t *testing.T) {
+	for _, task := range []string{conversationTask, contextTask, supportedTask, answersTask} {
+		if !strings.Contains(task, " First write in reason, in at most three short sentences, ") {
+			t.Errorf("no reason is asked for: %s", task)
+		}
+	}
+}
+
+func TestARecipeWithoutRoomForTheJudgesReasonAsksNoModel(t *testing.T) {
+	s := newQASpace(t)
+	s.edit(`"max_tokens": 256`, `"max_tokens": 255`)
+	_, ran := s.run(1)
+	_, judged := s.judge(recipe.JudgeOverride{})
+	_, calibrated := Calibrate(CalibrateOptions{Recipe: s.recipe, In: s.out, Labels: writeLabels(t, "")})
+	for name, err := range map[string]error{"run": ran, "judge": judged, "calibrate": calibrated} {
+		if err == nil || !strings.Contains(err.Error(), "judge.sampling.max_tokens must be at least 256") {
+			t.Errorf("%s: err = %v", name, err)
+		}
+	}
+	if s.f.count() != 0 {
+		t.Errorf("%d model requests, want none", s.f.count())
+	}
+}
+
+func TestADatasetOfAJudgeWithOtherInstructionsIsRefused(t *testing.T) {
+	for name, reject := range map[string]bool{"with every record kept": false, "with a judge reject": true} {
+		t.Run(name, func(t *testing.T) {
+			s := newQASpace(t)
+			answerable, _ := s.kinds()
+			generatedForJudge(t, s)
+			s.sc.setJudge(func(index int, _ string, _ asked) (string, string) {
+				if reject && index == answerable[0] {
+					return `{"reason":"r","supported":false}`, "stop"
+				}
+				return "", ""
+			})
+			s.mustJudge()
+			index := decodeLines[qaLine](t, s.file("data.jsonl"))[0].Index
+			options := CalibrateOptions{Recipe: s.recipe, In: s.out, Judged: s.judged, Labels: writeLabels(t, fmt.Sprintf(`{"index":%d,"grounded":true,"duplicate_of":null}`+"\n", *index))}
+			if _, err := Calibrate(options); err != nil {
+				t.Fatalf("this version's own judged dataset: %v", err)
+			}
+			// As the version before the member wrote it.
+			manifest := filepath.Join(s.judged, "manifest.json")
+			old := swapIn(t, files(t, s.judged)[2], "    \"instructions_sha256\": \""+instructionsSHA256+"\",\n", "")
+			if err := os.WriteFile(manifest, []byte(old), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := Calibrate(options); err == nil || err.Error() != "judged directory: the judge had other instructions, from another version of datagen: judge the input again into a new directory" {
+				t.Errorf("calibrate: err = %v", err)
+			}
+			requests := s.f.count()
+			// Without the cache every verdict would be a call.
+			if err := os.RemoveAll(s.cache); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := s.judge(recipe.JudgeOverride{}); err == nil || !strings.Contains(err.Error(), "is of a judge with other instructions, from another version of datagen") {
+				t.Errorf("judge: err = %v", err)
+			}
+			if s.f.count() != requests {
+				t.Errorf("%d model requests for a directory that cannot take the result", s.f.count()-requests)
+			}
+		})
 	}
 }

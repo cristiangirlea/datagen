@@ -95,15 +95,15 @@ func TestConversationsThroughBridgeAndJudge(t *testing.T) {
 			if input.Answer != answerOf(i) || a.Schema != qa.SupportedSchema || input.Document != sample.Documents[0].Text {
 				t.Errorf("judge input for %d", i)
 			}
-			return fmt.Sprintf(`{"supported":%t}`, i != yes[0]), "stop"
+			return fmt.Sprintf(`{"reason":"r","supported":%t}`, i != yes[0]), "stop"
 		}
 		if input.Source != sample.Documents[0].Text || input.Answer != "" || a.Schema != qa.ContextVerdictSchema {
 			t.Errorf("judge input for %d", i)
 		}
 		if i == no[2] {
-			return `{"answers":false}`, "stop"
+			return `{"reason":"r","answers":false}`, "stop"
 		}
-		return fmt.Sprintf(`{"supported":%t,"answers":%t}`, i != no[0], i == no[1] && input.Document == sample.Documents[1].Text), "stop"
+		return fmt.Sprintf(`{"reason":"r","supported":%t,"answers":%t}`, i != no[0], i == no[1] && input.Document == sample.Documents[1].Text), "stop"
 	})
 	if got := s.mustJudge(); got.Accepted != 8 || got.Rejected != 4 || got.Calls != 18 {
 		t.Fatal(got)
@@ -163,9 +163,9 @@ func TestConversationRejectsAndCounts(t *testing.T) {
 	}
 	s.sc.setJudge(func(i int, _ string, a asked) (string, string) {
 		if a.Schema == qa.ContextVerdictSchema {
-			return `{"supported":true,"answers":false}`, "stop"
+			return `{"reason":"r","supported":true,"answers":false}`, "stop"
 		}
-		return `{"supported":true}`, "stop"
+		return `{"reason":"r","supported":true}`, "stop"
 	})
 	if got := s.mustJudge(); got.Accepted != 4 {
 		t.Fatal(got)
@@ -252,7 +252,7 @@ func TestOneConversationSkipsEmbeddingLimit(t *testing.T) {
 		t.Fatal(got)
 	}
 	s.sc.setJudge(func(int, string, asked) (string, string) {
-		return `{"supported":true,"answers":false}`, "stop"
+		return `{"reason":"r","supported":true,"answers":false}`, "stop"
 	})
 	if got := s.mustJudge(); got.Accepted != 1 {
 		t.Fatal(got)

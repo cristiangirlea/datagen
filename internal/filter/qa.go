@@ -121,13 +121,13 @@ func (Judge) Check(_ context.Context, r Record) (string, error) {
 			return "", errors.New("an answerable record has one judge reply")
 		}
 		reply := r.Judged[0]
-		decision, problem := verdict(reply, qa.Supported)
+		said, problem := verdict(reply, qa.Supported)
 		switch {
 		case problem != "":
 			return fmt.Sprintf("the judge's reply about document %q does not count: %s", reply.DocumentID, problem), nil
-		case !decision["supported"] && r.HistoryDocument != nil:
+		case !said.Supported && r.HistoryDocument != nil:
 			return conversationRejected, nil
-		case !decision["supported"]:
+		case !said.Supported:
 			return fmt.Sprintf("the judge does not find the answer supported by document %q", reply.DocumentID), nil
 		}
 		return "", nil
@@ -141,12 +141,12 @@ func (Judge) Check(_ context.Context, r Record) (string, error) {
 		spec = qa.ContextVerdict
 	}
 	for _, reply := range r.Judged {
-		decision, problem := verdict(reply, spec)
-		if problem == "" && r.HistoryDocument != nil && !decision["supported"] {
+		said, problem := verdict(reply, spec)
+		if problem == "" && r.HistoryDocument != nil && !said.Supported {
 			return conversationRejected, nil
 		}
 		// The first document that answers decides, also after a reply that does not count.
-		if problem == "" && decision["answers"] {
+		if problem == "" && said.Answers {
 			if r.HistoryDocument != nil {
 				return fmt.Sprintf("the judge finds an answer in the history or document %q", reply.DocumentID), nil
 			}
@@ -161,18 +161,41 @@ func (Judge) Check(_ context.Context, r Record) (string, error) {
 
 const conversationRejected = "the judge did not confirm both conversational coherence and support for every answer"
 
-// verdict reads the booleans of a judge reply, or says why the reply does not count.
-func verdict(reply JudgeReply, spec *schema.Schema) (map[string]bool, string) {
+// decision is what a judge reply decides. Its reason stays in the reply: it can repeat the document.
+type decision struct {
+	Reason    string `json:"reason"`
+	Supported bool   `json:"supported"`
+	Answers   bool   `json:"answers"`
+}
+
+// reasonFirst reports whether the first member of the object is its reason: a schema does not order members, and a reason after the verdict only defends it.
+func reasonFirst(content string) bool {
+	dec := json.NewDecoder(strings.NewReader(content))
+	if _, err := dec.Token(); err != nil {
+		return false
+	}
+	name, err := dec.Token()
+	return err == nil && name == "reason"
+}
+
+// verdict reads the decision of a judge reply, or says why the reply does not count.
+func verdict(reply JudgeReply, spec *schema.Schema) (decision, string) {
 	// Quiet: a judge's reply is written from a document too.
 	if problem, _ := (Complete{Quiet: true}).Check(context.Background(), Record{Content: reply.Content, FinishReason: reply.FinishReason}); problem != "" {
-		return nil, problem
+		return decision{}, problem
 	}
 	if problem := matches(spec, reply.Content, true); problem != "" {
-		return nil, problem
+		return decision{}, problem
 	}
-	var found map[string]bool
+	var found decision
 	if err := json.Unmarshal([]byte(reply.Content), &found); err != nil {
-		return nil, "content is not a single JSON value"
+		return decision{}, "content is not a single JSON value"
+	}
+	if strings.TrimSpace(found.Reason) == "" {
+		return decision{}, "its reason is blank"
+	}
+	if !reasonFirst(reply.Content) {
+		return decision{}, "it gives a verdict before its reason"
 	}
 	return found, ""
 }

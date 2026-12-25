@@ -236,6 +236,20 @@ recipe ─► source ─► sample (seeded) ─► generate (schema-constrained)
 - **Decision.** Keep the quote check and exact duplicate check. Record rerank scores and
   similarity for inspection without rejecting on either score. Keep the 311 accepted records
   as the generation output. Gemma's 280 kept records and 31 rejections are a separate review.
+- **The judge gives a reason before its verdict (2026-12-25, issue #32).** The numbers above are
+  from a judge that replied with the verdict alone. The same 311 records, judged again by the same
+  model with a reason first: 256 kept and 55 rejected (45 answers and 10 questions), where the
+  verdict alone rejected 31 (26 and 5). No reply was cut off at 400 tokens. On the 40 labelled
+  answerable records:
+
+  | Judge | Correct rejects | Wrong rejects | Missed | Precision | Recall |
+  | --- | ---: | ---: | ---: | ---: | ---: |
+  | Verdict alone | 3 | 2 | 5 | 60.0% | 37.5% |
+  | Reason first | 5 | 4 | 3 | 55.6% | 62.5% |
+
+  Three of the four wrong rejects answer only half of their question. None of the 10 labelled
+  unanswerable records was rejected either way, so the sample does not measure those verdicts.
+  The sample is small and nonrandom.
 - The sample was drawn after generation. These results cannot assess the 49 records
   rejected during generation or estimate precision and recall for the whole pipeline.
 - Bridge input limit.

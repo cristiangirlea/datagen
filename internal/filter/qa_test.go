@@ -164,7 +164,7 @@ func TestJudge(t *testing.T) {
 		return JudgeReply{DocumentID: id, Content: content, FinishReason: "stop"}
 	}
 	const (
-		yes, no       = `{"answers":true}`, `{"answers":false}`
+		yes, no       = `{"reason":"r","answers":true}`, `{"reason":"r","answers":false}`
 		notSupported  = `the judge does not find the answer supported by document "door"`
 		doesNotCount  = `the judge's reply about document "door" does not count: `
 		lampNotCounts = `the judge's reply about document "lamp" does not count: `
@@ -175,25 +175,36 @@ func TestJudge(t *testing.T) {
 		replies    []JudgeReply
 		want       string
 	}{
-		{"supported", true, []JudgeReply{said("door", `{"supported":true}`)}, ""},
-		{"supported, with spaces", true, []JudgeReply{said("door", "{ \"supported\" :\ttrue }\n")}, ""},
-		{"not supported", true, []JudgeReply{said("door", `{"supported":false}`)}, notSupported},
-		{"cut off", true, []JudgeReply{{DocumentID: "door", Content: `{"supported":tr`, FinishReason: "length"}}, doesNotCount + `finish_reason is not "stop"`},
-		{"cut off after a whole verdict", true, []JudgeReply{{DocumentID: "door", Content: `{"supported":true}`, FinishReason: "length"}}, doesNotCount + `finish_reason is not "stop"`},
+		{"supported", true, []JudgeReply{said("door", `{"reason":"r","supported":true}`)}, ""},
+		{"supported, with spaces", true, []JudgeReply{said("door", "{ \"reason\" : \"r\",\n\"supported\" :\ttrue }\n")}, ""},
+		{"not supported", true, []JudgeReply{said("door", `{"reason":"r","supported":false}`)}, notSupported},
+		{"cut off", true, []JudgeReply{{DocumentID: "door", Content: `{"reason":"r","supported":tr`, FinishReason: "length"}}, doesNotCount + `finish_reason is not "stop"`},
+		{"cut off after a whole verdict", true, []JudgeReply{{DocumentID: "door", Content: `{"reason":"r","supported":true}`, FinishReason: "length"}}, doesNotCount + `finish_reason is not "stop"`},
 		{"empty", true, []JudgeReply{said("door", "")}, doesNotCount + "content is empty"},
 		{"prose", true, []JudgeReply{said("door", "Yes, it is supported: true.")}, doesNotCount + "content is not a single JSON value"},
-		{"true as text", true, []JudgeReply{said("door", `{"supported":"true"}`)}, doesNotCount + "content does not fit the schema"},
-		{"the other verdict", true, []JudgeReply{said("door", `{"answers":false}`)}, doesNotCount + "content does not fit the schema"},
-		{"one more member", true, []JudgeReply{said("door", `{"supported":true,"confidence":1}`)}, doesNotCount + "content does not fit the schema"},
-		{"the verdict twice", true, []JudgeReply{said("door", `{"supported":false,"supported":true}`)}, doesNotCount + "content has a member twice"},
+		{"true as text", true, []JudgeReply{said("door", `{"reason":"r","supported":"true"}`)}, doesNotCount + "content does not fit the schema"},
+		{"the other verdict", true, []JudgeReply{said("door", `{"reason":"r","answers":false}`)}, doesNotCount + "content does not fit the schema"},
+		{"one more member", true, []JudgeReply{said("door", `{"reason":"r","supported":true,"confidence":1}`)}, doesNotCount + "content does not fit the schema"},
+		{"the verdict twice", true, []JudgeReply{said("door", `{"reason":"r","supported":false,"supported":true}`)}, doesNotCount + "content has a member twice"},
+		{"no reason", true, []JudgeReply{said("door", `{"supported":true}`)}, doesNotCount + "content does not fit the schema"},
+		{"an empty reason", true, []JudgeReply{said("door", `{"reason":"","supported":true}`)}, doesNotCount + "content does not fit the schema"},
+		{"a reason of spaces", true, []JudgeReply{said("door", `{"reason":"  ","supported":true}`)}, doesNotCount + "its reason is blank"},
+		{"a reason of escaped blanks", true, []JudgeReply{said("door", `{"reason":"\t\n\u00a0\u2003","supported":true}`)}, doesNotCount + "its reason is blank"},
+		{"a reason between blanks", true, []JudgeReply{said("door", `{"reason":" \n r ","supported":true}`)}, ""},
+		{"the reason twice", true, []JudgeReply{said("door", `{"reason":"r","reason":"s","supported":true}`)}, doesNotCount + "content has a member twice"},
+		{"the verdict before its reason", true, []JudgeReply{said("door", `{"supported":true,"reason":"r"}`)}, doesNotCount + "it gives a verdict before its reason"},
+		{"a document's verdict before its reason", false, []JudgeReply{said("door", `{"answers":false,"reason":"r"}`)}, doesNotCount + "it gives a verdict before its reason"},
+		{"cut off in its reason", true, []JudgeReply{{DocumentID: "door", Content: `{"reason":"The question asks`, FinishReason: "length"}}, doesNotCount + `finish_reason is not "stop"`},
+		{"a reason that says otherwise", true, []JudgeReply{said("door", `{"reason":"Supported: true.","supported":false}`)}, notSupported},
+		{"no reason for a document", false, []JudgeReply{said("door", `{"answers":false}`)}, doesNotCount + "content does not fit the schema"},
 		{"no document answers", false, []JudgeReply{said("door", no), said("lamp", no)}, ""},
 		{"the second document answers", false, []JudgeReply{said("door", no), said("lamp", yes)}, `document "lamp" answers the question`},
 		{"both answer", false, []JudgeReply{said("door", yes), said("lamp", yes)}, `document "door" answers the question`},
 		{"the only document answers", false, []JudgeReply{said("door", yes)}, `document "door" answers the question`},
-		{"a reply that does not count, and no answer", false, []JudgeReply{said("door", no), {DocumentID: "lamp", Content: `{"answers":fal`, FinishReason: "length"}}, lampNotCounts + `finish_reason is not "stop"`},
-		{"a reply that does not count before an answer", false, []JudgeReply{said("door", `{"answers":"no"}`), said("lamp", yes)}, `document "lamp" answers the question`},
+		{"a reply that does not count, and no answer", false, []JudgeReply{said("door", no), {DocumentID: "lamp", Content: `{"reason":"r","answers":fal`, FinishReason: "length"}}, lampNotCounts + `finish_reason is not "stop"`},
+		{"a reply that does not count before an answer", false, []JudgeReply{said("door", `{"reason":"r","answers":"no"}`), said("lamp", yes)}, `document "lamp" answers the question`},
 		{"two replies that do not count", false, []JudgeReply{said("door", ""), said("lamp", "[]")}, doesNotCount + "content is empty"},
-		{"the other verdict for a document", false, []JudgeReply{said("door", `{"supported":false}`)}, doesNotCount + "content does not fit the schema"},
+		{"the other verdict for a document", false, []JudgeReply{said("door", `{"reason":"r","supported":false}`)}, doesNotCount + "content does not fit the schema"},
 	}
 	for _, tc := range cases {
 		r := Record{Index: 3, Content: `{"index":3}`, Judged: tc.replies}
@@ -208,7 +219,7 @@ func TestJudge(t *testing.T) {
 	if _, err := (Judge{}).Check(context.Background(), Record{Document: door}); err == nil {
 		t.Error("an answerable record without a judge reply gave no error")
 	}
-	if _, err := (Judge{}).Check(context.Background(), Record{Document: door, Judged: []JudgeReply{said("door", `{"supported":true}`), said("lamp", `{"supported":true}`)}}); err == nil {
+	if _, err := (Judge{}).Check(context.Background(), Record{Document: door, Judged: []JudgeReply{said("door", `{"reason":"r","supported":true}`), said("lamp", `{"reason":"r","supported":true}`)}}); err == nil {
 		t.Error("an answerable record with two judge replies gave no error")
 	}
 	if _, err := (Judge{}).Check(context.Background(), Record{}); err == nil {
@@ -298,6 +309,20 @@ func TestCanGive(t *testing.T) {
 	for _, tc := range cases {
 		if got := CanGive(tc.filter, tc.reason, tc.document, false, accepted); got != tc.want {
 			t.Errorf("%s: CanGive(%q, %q) = %v, want %v", tc.name, tc.filter, tc.reason, got, tc.want)
+		}
+	}
+}
+
+func TestAVerdictOfAConversationBeforeItsReasonDoesNotCount(t *testing.T) {
+	for content, want := range map[string]string{
+		`{"reason":"r","supported":true,"answers":false}`: "",
+		`{"reason":"r","answers":false,"supported":true}`: "",
+		`{"supported":true,"answers":false,"reason":"r"}`: `the judge's reply about document "door" does not count: it gives a verdict before its reason`,
+		`{"supported":true,"reason":"r","answers":false}`: `the judge's reply about document "door" does not count: it gives a verdict before its reason`,
+	} {
+		r := Record{HistoryDocument: door, Judged: []JudgeReply{{DocumentID: "door", Content: content, FinishReason: "stop"}}}
+		if got, err := (Judge{}).Check(context.Background(), r); err != nil || got != want {
+			t.Errorf("%s: reason %q, %v; want %q", content, got, err, want)
 		}
 	}
 }

@@ -16,9 +16,10 @@ const (
 	AnswerableSchema   = `{"type":"object","properties":{"question":{"type":"string","minLength":1},"answer":{"type":"string","minLength":1},"quote":{"type":"string","minLength":1}},"required":["question","answer","quote"],"additionalProperties":false}`
 	UnanswerableSchema = `{"type":"object","properties":{"question":{"type":"string","minLength":1}},"required":["question"],"additionalProperties":false}`
 	// The judge's verdicts: on an answerable record, and on one document of an unanswerable record.
-	SupportedSchema      = `{"type":"object","properties":{"supported":{"type":"boolean"}},"required":["supported"],"additionalProperties":false}`
-	AnswersSchema        = `{"type":"object","properties":{"answers":{"type":"boolean"}},"required":["answers"],"additionalProperties":false}`
-	ContextVerdictSchema = `{"type":"object","properties":{"supported":{"type":"boolean"},"answers":{"type":"boolean"}},"required":["supported","answers"],"additionalProperties":false}`
+	// The reason is first, so that the model has written it before it decides.
+	SupportedSchema      = `{"type":"object","properties":{"reason":{"type":"string","minLength":1},"supported":{"type":"boolean"}},"required":["reason","supported"],"additionalProperties":false}`
+	AnswersSchema        = `{"type":"object","properties":{"reason":{"type":"string","minLength":1},"answers":{"type":"boolean"}},"required":["reason","answers"],"additionalProperties":false}`
+	ContextVerdictSchema = `{"type":"object","properties":{"reason":{"type":"string","minLength":1},"supported":{"type":"boolean"},"answers":{"type":"boolean"}},"required":["reason","supported","answers"],"additionalProperties":false}`
 )
 
 var (
