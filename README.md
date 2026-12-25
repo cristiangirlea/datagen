@@ -205,7 +205,7 @@ The shape, beside `name`, `endpoint`, `sampling`, `seed` and `system` as above:
     {"name": "persona", "values": [{"value": "a new keeper", "weight": 1}, {"value": "a visitor", "weight": 1}]}
   ],
   "unanswerable": {"share": 0.25, "documents": 2},
-  "prompt": "{{document}}\n\nWrite {{type}} that {{persona}} would ask and that this document answers, its answer, and as quote the exact passage that supports it.",
+  "prompt": "{{document}}\n\nWrite {{type}} that {{persona}} would ask and that this document answers. Ask for one thing only, never two questions in one. Give the answer; it must answer the whole question directly. As quote, copy the exact passage that supports it.",
   "unanswerable_prompt": "{{document}}\n\nWrite {{type}} that {{persona}} would ask and that none of these documents answers.",
   "judge": {
     "endpoint": "http://127.0.0.1:8081/v1",
@@ -228,7 +228,8 @@ The shape, beside `name`, `endpoint`, `sampling`, `seed` and `system` as above:
   others of its category. The names of the categories are yours; the chosen values fill
   `{{name}}` in `system`, `prompt` and `unanswerable_prompt`, and `{{document}}` is the text of
   the document. A prompt without `{{document}}` is refused, and so is a placeholder that is
-  neither that nor a category.
+  neither that nor a category. Tell the model to ask for one thing only: without that it
+  sometimes joins two questions and may answer only one of them.
 - `unanswerable` (optional) makes a `share` of the records, from 0 to 1, deliberately
   unanswerable. Their number is exact, `count` times `share` rounded once (a half rounds up),
   and the seed decides which records they are. Write `share` as a plain decimal (`0.25`; no

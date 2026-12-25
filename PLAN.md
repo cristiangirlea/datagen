@@ -250,6 +250,25 @@ recipe ─► source ─► sample (seeded) ─► generate (schema-constrained)
   Three of the four wrong rejects answer only half of their question. None of the 10 labelled
   unanswerable records was rejected either way, so the sample does not measure those verdicts.
   The sample is small and nonrandom.
+- **The example prompt asks for one thing only (2026-12-25, issue #35).** The recipe of the 360
+  records was run again with one change to its prompt: "Ask for one thing only, never two
+  questions in one. Give the answer; it must answer the whole question directly." Both sets were
+  judged with a reason before the verdict. A question counts as two-part when it has two question
+  marks, or when "and" is followed by a question word or an auxiliary verb; the rule was fixed
+  before the second run. The second run had two slots instead of four and no bridge, which only
+  scores records.
+
+  | Answerable records | Before | One thing only |
+  | --- | ---: | ---: |
+  | Accepted by the generation filters | 239 | 244 |
+  | Two-part questions | 22 | 2 |
+  | Rejected by the judge | 45 (18.8%) | 36 (14.8%) |
+  | Kept | 194 | 208 |
+
+  The share of questions counted as two-part fell from 9.2% to 0.8%. The fall in rejects can be chance: of the 219 records
+  accepted both times, 30 were rejected only before and 20 only after (sign test, p = 0.20), and
+  the judge had kept 18 of the 22 two-part questions. "Why" questions stay the weakest type, with
+  15 of 29 rejected before and 12 of 31 after.
 - The sample was drawn after generation. These results cannot assess the 49 records
   rejected during generation or estimate precision and recall for the whole pipeline.
 - Bridge input limit.
