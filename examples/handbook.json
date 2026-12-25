@@ -14,7 +14,7 @@
   ],
   "unanswerable": {"share": 0.25, "documents": 2},
   "system": "You write questions for a retrieval test over a handbook. Every place and person in it is invented.",
-  "prompt": "Read the document.\n\n{{document}}\n\nWrite {{type}} that {{persona}} would ask, phrased as {{phrasing}}, and that this document answers. Give the answer, and as quote the exact passage of the document that supports it, copied character for character.",
+  "prompt": "Read the document.\n\n{{document}}\n\nWrite {{type}} that {{persona}} would ask, phrased as {{phrasing}}, and that this document answers. Ask for one thing only, never two questions in one. Give the answer; it must answer the whole question directly. As quote, copy the exact passage of the document that supports it, character for character.",
   "unanswerable_prompt": "Read the documents.\n\n{{document}}\n\nWrite {{type}} that {{persona}} would ask about the same subject, phrased as {{phrasing}}, and that none of these documents answers.",
   "judge": {
     "endpoint": "http://127.0.0.1:8081/v1",
