@@ -1176,9 +1176,9 @@ func TestJudgeCarriesTheBridgeSignalsThrough(t *testing.T) {
 	s.sc.setJudge(func(index int, document string, a asked) (string, string) {
 		switch {
 		case index == rejectedAnswerable:
-			return `{"supported":false}`, "stop"
+			return `{"reason":"r","supported":false}`, "stop"
 		case index == rejectedUnanswerable:
-			return `{"answers":true}`, "stop"
+			return `{"reason":"r","answers":true}`, "stop"
 		}
 		return "", ""
 	})

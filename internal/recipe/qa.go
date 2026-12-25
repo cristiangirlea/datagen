@@ -29,6 +29,8 @@ const (
 	maxValueBytes            = 256
 	maxRubricBytes           = 16 << 10
 	maxShareBytes            = 32
+	// A reply that is cut off rejects its record, and the judge writes up to three sentences before its verdict.
+	minJudgeTokens = 256
 )
 
 // documentPlaceholder is filled with the text of the sampled document, or documents.
@@ -255,6 +257,9 @@ func (j *Judge) validate() error {
 	}
 	if err := j.Sampling.validate("judge.sampling"); err != nil {
 		return err
+	}
+	if j.Sampling.MaxTokens < minJudgeTokens {
+		return fmt.Errorf("judge.sampling.max_tokens must be at least %d: the judge writes its reason before its verdict", minJudgeTokens)
 	}
 	if len(j.Rubric) > maxRubricBytes {
 		return fmt.Errorf("judge.rubric must be at most %d bytes", maxRubricBytes)

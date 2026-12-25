@@ -15,7 +15,7 @@
   "judge": {
     "endpoint": "http://localhost:8081/v1",
     "model": {"id": "judge", "file_sha256": "REPLACE-WITH-THE-SHA256-OF-THE-MODEL-FILE", "family": "family-b"},
-    "sampling": {"temperature": 0, "max_tokens": 64},
+    "sampling": {"temperature": 0, "max_tokens": 400},
     "rubric": "Check each answer against the quoted source. The last question must depend on earlier context. When the final question has no proposed answer, supported evaluates only the earlier answers and coherence. Missing information about the follow-up does not invalidate a supported history. Report whether the candidate or history supplies that information in answers."
   }
 }

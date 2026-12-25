@@ -210,7 +210,7 @@ The shape, beside `name`, `endpoint`, `sampling`, `seed` and `system` as above:
   "judge": {
     "endpoint": "http://127.0.0.1:8081/v1",
     "model": {"id": "judge", "file_sha256": "<64 hex characters>", "family": "family-b"},
-    "sampling": {"temperature": 0, "max_tokens": 32},
+    "sampling": {"temperature": 0, "max_tokens": 400},
     "rubric": "An answer that adds a fact the document does not state is not supported."
   }
 }
@@ -461,8 +461,10 @@ is a pass of its own: serve the judge's model, then run it.
 
 - The judge is the recipe's `judge` member: `endpoint`, `model` (`id`, `file_sha256` and
   `family`, all required), `sampling`, and an optional `rubric` that is added to the tool's own
-  instructions. The four `--judge-...` flags replace the endpoint, the model id, the model file
-  hash and the family for one pass; the manifest records what was used.
+  instructions. The judge writes a reason before its verdict, so `sampling.max_tokens` must be
+  at least 256; a recipe with less is refused. The four `--judge-...` flags replace the endpoint,
+  the model id, the model file hash and the family for one pass; the manifest records what was
+  used.
 - The pass is refused, before any model call, when the judge's family is the generator's
   (compared without regard to case), or its model id or its model file hash is: a model grading
   its own output shares its blind spots.
@@ -490,15 +492,19 @@ is a pass of its own: serve the judge's model, then run it.
   changes during the pass ends it with nothing published.
 - `-o` is the judged dataset directory, written once like any other; it must not be the input
   directory. A judged dataset that is already there must be of this judge (endpoint, model,
-  sampling) and of this input, or the pass is refused before any model call.
+  sampling, and the instructions of this version of datagen) and of this input, or the pass is
+  refused before any model call.
 - An answerable record costs one call, with its document, question, answer and quote; the
-  verdict is `{"supported": true}` or `false`. An unanswerable record costs one call for each
-  of its sampled documents, with the document and the question; the verdict is
-  `{"answers": true}` or `false`, and the record is kept only when no document answers. The
-  documents are the ones the recipe samples, whatever a line says. The judge is shown these
-  values as one JSON object and told that they are data, not instructions.
-- A judge reply that is cut off or does not fit its schema rejects the record; it is never
-  counted as agreement.
+  reply is `{"reason": "...", "supported": true}` or `false`. An unanswerable record costs one
+  call for each of its sampled documents, with the document and the question; the reply is
+  `{"reason": "...", "answers": true}` or `false`, and the record is kept only when no document
+  answers. The documents are the ones the recipe samples, whatever a line says. The judge is
+  shown these values as one JSON object and told that they are data, not instructions.
+- The judge is asked for a reason of at most three short sentences, in front of the verdict: a
+  model that must decide at once keeps more bad answers. Only the verdict decides. The reasons
+  for a rejected record are in its `judge_replies`.
+- A judge reply that is cut off, lacks a reason, gives its verdict before the reason or does not
+  fit its schema rejects the record; it is never counted as agreement.
 - For conversations the judge sees the history as well. A `supported` verdict covers all
   answers, their quotes and the coherence of the follow-up. For an unanswerable final
   question the judge receives the first document as `history_document` and each sampled
@@ -518,7 +524,7 @@ What the judged directory holds:
 |---|---|
 | `data.jsonl` | The records the judge kept: the lines of the input, byte for byte, bridge numbers included. |
 | `rejects.jsonl` | The input's rejects as they were, then one line for each record the judge rejected: its `index`, `"filter":"judge"`, the `reason` (the id of the document that does not support the answer, or of the first sampled document that answers an unanswerable question, or why the judge's reply does not count), in `raw` the record's line from the input, and in `judge_replies` what the judge replied, as it came: one text for an answerable record, one for each sampled document, in their order, for an unanswerable one. The input's rejects have no `judge_replies`. |
-| `manifest.json` | The input's manifest (its `bridge` member too) with, in addition, `judge` (its `endpoint`, `model` with `id`, `file_sha256` and `family`, its `sampling`, and `input_manifest_sha256`, the SHA-256 of the input's `manifest.json`); the counts of the whole set (what generation rejected stays rejected); and the `judge` filter's counts after the generation filters'. The generator stays under `endpoint` and `model`. |
+| `manifest.json` | The input's manifest (its `bridge` member too) with, in addition, `judge` (its `endpoint`, `model` with `id`, `file_sha256` and `family`, its `sampling`, `instructions_sha256`, the SHA-256 of the tool's own instructions and reply schemas, and `input_manifest_sha256`, the SHA-256 of the input's `manifest.json`); the counts of the whole set (what generation rejected stays rejected); and the `judge` filter's counts after the generation filters'. The generator stays under `endpoint` and `model`. |
 
 ### Calibration against hand labels
 
@@ -579,7 +585,8 @@ It prints the labels' counts, then:
   a reply cut off or not; and its manifest is, byte for byte, the input's with the judge (the
   recipe's, only its endpoint and model set from outside, as `datagen judge` allows), the input's
   manifest by its SHA-256, the counts of its files, and the judge's filter line after the
-  input's. An interrupt ends a calibration at once: it writes no file.
+  input's. A dataset judged by a version of datagen with other judge instructions is refused:
+  judge the input again into a new directory. An interrupt ends a calibration at once: it writes no file.
 
 A `-` is a share with nothing to share: no record rejected, or none bad. The labels are only of
 records generation accepted, so what the generation filters already rejected is not in these

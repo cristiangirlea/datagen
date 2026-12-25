@@ -253,7 +253,7 @@ func scoredRecords(in *dataset.Input) (map[int]scored, error) {
 
 // keptByJudge is the records the judged dataset of the input keeps, by index. The directory must be what the judge writes: its data.jsonl the input's lines it keeps, in order; its rejects.jsonl the input's rejects as they are, then its own reject of every other record, in record order, with the replies and the reason it gives for them; its manifest the input's with the judge's counts and filter line. A record left out with no reject is not one the judge turned down.
 func keptByJudge(dir string, rec *recipe.Recipe, in *dataset.Input, records map[int]scored) (map[int]bool, error) {
-	judged, err := dataset.OpenJudged(dir, rec.Hash, in.ManifestSHA256)
+	judged, err := dataset.OpenJudged(dir, rec.Hash, in.ManifestSHA256, instructionsSHA256)
 	if err != nil {
 		return nil, fmt.Errorf("judged directory: %w", err)
 	}
