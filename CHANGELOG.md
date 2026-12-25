@@ -33,6 +33,10 @@ All notable changes to this project are documented in this file. The format foll
   its answer supported by its document, and an unanswerable one when no sampled document
   answers it, and writes a new dataset directory whose manifest records both models. The judge
   is set in the recipe's `judge` member or with the `--judge-*` flags.
+  The judge writes a short reason before each verdict, kept in `judge_replies` for the records it
+  rejects, so `judge.sampling.max_tokens` must be at least 256. The manifest names the judge's
+  instructions by their hash (`instructions_sha256`); a dataset judged by an earlier build with
+  other instructions is refused, and must be judged again into a new directory.
 - Bridge signals on `qa` records: a `qa` recipe with a `bridge` member (the bridge's endpoint)
   records, for each accepted record, the rerank score of its answer against its document and the
   highest similarity of its question to an earlier accepted question, with that question's index.
