@@ -826,6 +826,56 @@ func TestQAFailuresSayNothingOfTheDocuments(t *testing.T) {
 	})
 }
 
+func TestAnswerThatStopsBeforeItsContentIsRejectedAndTheJudgeReadsTheDataset(t *testing.T) {
+	s := newQASpace(t)
+	answerable, unanswerable := s.kinds()
+	s.sc.setGenerate(func(index int, a asked) (string, string) {
+		switch index {
+		case answerable[0]:
+			return qaReply(questionOf(index), "Run the following command:", quoteOf(mentioned(a.User)[0].Text)), "stop"
+		case answerable[1]:
+			return qaReply(questionOf(index), "As shown:\n\n```sh\nmake", quoteOf(mentioned(a.User)[0].Text)), "stop"
+		case unanswerable[0]:
+			// Its schema has no answer, so that is what is wrong with it.
+			return qaReply(questionOf(index), "Run the following command:", quoteOf(mentioned(a.User)[0].Text)), "stop"
+		}
+		return "", ""
+	})
+	s.mustRun(4)
+	want := map[int][2]string{
+		answerable[0]:   {"complete", "an answer stops before the content it announces"},
+		answerable[1]:   {"complete", "an answer stops before the content it announces"},
+		unanswerable[0]: {"schema", "content does not fit the schema"},
+	}
+	rejects := decodeLines[dataset.Reject](t, s.dataset()[1])
+	if len(rejects) != len(want) {
+		t.Fatalf("%d rejects, want %d", len(rejects), len(want))
+	}
+	for _, r := range rejects {
+		if got := [2]string{r.Filter, r.Reason}; got != want[r.Index] {
+			t.Errorf("record %d rejected by %v, want %v", r.Index, got, want[r.Index])
+		}
+	}
+	if summary := s.mustJudge(); summary.Accepted != 9 {
+		t.Errorf("the judge pass: %+v, want 9 accepted", summary)
+	}
+}
+
+func TestDatasetWithAnUnfinishedAnswerFromBeforeTheCheckIsStillRead(t *testing.T) {
+	s := newQASpace(t)
+	answerable, _ := s.kinds()
+	generatedForJudge(t, s)
+	s.rewrite("data.jsonl", func(text string) string {
+		return swapIn(t, text, `"answer":"`+answerOf(answerable[0])+`"`, `"answer":"Run the following command:"`)
+	})
+	if summary := s.mustJudge(); summary.Accepted != 11 {
+		t.Errorf("the judge pass: %+v, want 11 accepted", summary)
+	}
+	if _, err := Calibrate(CalibrateOptions{Recipe: s.recipe, In: s.out, Labels: writeLabelsFor(t, s.out)}); err != nil {
+		t.Errorf("calibrate: %v", err)
+	}
+}
+
 // generatedForJudge runs the recipe with one record rejected at generation, and returns that record's index.
 func generatedForJudge(t *testing.T, s *qaSpace) (ungrounded int) {
 	t.Helper()

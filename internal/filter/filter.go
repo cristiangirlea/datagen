@@ -91,15 +91,16 @@ func (c *Chain) Stats() []Stat {
 
 // The reasons in fixed words: all a quiet filter says, so a reason can be told from any other text.
 const (
-	reasonCutOff  = `finish_reason is not "stop"`
-	reasonEmpty   = "content is empty"
-	reasonTwice   = "content has a member twice"
-	reasonRange   = "content has a number out of range"
-	reasonNotJSON = "content is not a single JSON value"
-	reasonNoFit   = "content does not fit the schema"
+	reasonCutOff     = `finish_reason is not "stop"`
+	reasonEmpty      = "content is empty"
+	reasonUnfinished = "an answer stops before the content it announces"
+	reasonTwice      = "content has a member twice"
+	reasonRange      = "content has a number out of range"
+	reasonNotJSON    = "content is not a single JSON value"
+	reasonNoFit      = "content does not fit the schema"
 )
 
-// Complete rejects a reply that was cut off or is empty.
+// Complete rejects a reply that was cut off or is empty, and one written from a document with an unfinished answer.
 type Complete struct {
 	// Quiet keeps the reply's own words out of the reason: set for a reply that was written from a document.
 	Quiet bool
@@ -116,6 +117,9 @@ func (f Complete) Check(_ context.Context, r Record) (string, error) {
 	}
 	if strings.TrimSpace(r.Content) == "" {
 		return reasonEmpty, nil
+	}
+	if hasUnfinishedAnswer(r) {
+		return reasonUnfinished, nil
 	}
 	return "", nil
 }

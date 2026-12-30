@@ -103,6 +103,58 @@ func TestDuplicate(t *testing.T) {
 	}
 }
 
+func TestCompleteRejectsAnAnswerThatStopsBeforeItsContent(t *testing.T) {
+	reply := func(answer string) string {
+		return string(qa.Record{Answerable: true, DocumentIDs: []string{"x"}, Reply: qa.Reply{Question: "How:", Answer: answer, Quote: "ends so:"}}.Line())
+	}
+	cases := []struct {
+		name    string
+		content string
+		stops   bool
+	}{
+		{"a colon at the end", reply("Run this command:"), true},
+		{"a colon and white space at the end", reply("Run this command:\n\n "), true},
+		{"an open code block", reply("Add this:\n\n```php\n$this->app->bind("), true},
+		{"a second code block left open", reply("```sh\na\n```\nThen:\n```sh\nb"), true},
+		{"a closed code block", reply("Run this:\n\n```sh\nmake\n```"), false},
+		{"a closed code block in a list", reply("- ```sh\n  make\n  ```"), false},
+		{"a code block that prints backticks", reply("```sh\nprintf '%s' '```'\n```"), false},
+		{"an open code block that prints backticks", reply("```sh\nprintf '%s' '```'\n"), true},
+		{"a longer fence with a shorter one inside, left open", reply("````md\n```\nmake"), true},
+		{"a colon inside", reply("Two things: a door and a lamp."), false},
+		{"a colon in code", reply("Its name is `port:`"), false},
+		{"a question and a quote that end with a colon", reply("At nine."), false},
+		{"an earlier answer of a conversation", `{"history":[{"question":"Q","answer":"As follows:","quote":"q"}],"question":"R","answer":"At nine.","quote":"q"}`, true},
+		{"a conversation of whole answers", `{"history":[{"question":"Q","answer":"At nine.","quote":"q"}],"question":"R","answer":"At five.","quote":"q"}`, false},
+		// The schema filter says what is wrong with these.
+		{"not a reply", `{"answer":"As follows:"`, false},
+		{"no question", `{"answer":"As follows:"}`, false},
+	}
+	for _, tc := range cases {
+		want := ""
+		if tc.stops {
+			want = "an answer stops before the content it announces"
+		}
+		r := Record{Content: tc.content, FinishReason: "stop", Document: door}
+		if got, err := (Complete{Quiet: true}).Check(context.Background(), r); err != nil || got != want {
+			t.Errorf("%s: reason %q, %v; want %q", tc.name, got, err, want)
+		}
+		// A conversation whose final question is to have no answer has answers only in its history.
+		r.Document, r.HistoryDocument = nil, door
+		if !strings.Contains(tc.content, `"history"`) {
+			want = ""
+		}
+		if got, err := (Complete{Quiet: true}).Check(context.Background(), r); err != nil || got != want {
+			t.Errorf("%s, history only: reason %q, %v; want %q", tc.name, got, err, want)
+		}
+		// A record that was not written from a document has no answer to look at.
+		r.HistoryDocument = nil
+		if got, err := (Complete{Quiet: true}).Check(context.Background(), r); err != nil || got != "" {
+			t.Errorf("%s, no document: reason %q, %v; want none", tc.name, got, err)
+		}
+	}
+}
+
 func TestQAChainCountsOnlyWhatAFilterChecked(t *testing.T) {
 	perRecord := func(index int) *schema.Schema {
 		if index%2 == 1 {
@@ -285,6 +337,8 @@ func TestCanGive(t *testing.T) {
 	}{
 		{"a cut-off reply", "complete", `finish_reason is not "stop"`, door, true},
 		{"an empty reply", "complete", "content is empty", nil, true},
+		{"an unfinished answer", "complete", "an answer stops before the content it announces", door, true},
+		{"an unfinished answer, of a record that has none", "complete", "an answer stops before the content it announces", nil, false},
 		{"a reply that does not fit", "schema", "content does not fit the schema", door, true},
 		{"the record's document", "grounded", `the quote is not in document "door"`, door, true},
 		{"an earlier accepted record", "duplicate", "the question is that of record 2", nil, true},

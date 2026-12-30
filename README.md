@@ -267,6 +267,11 @@ Four filters run, in this order: `complete` and `schema` as for a `record` recip
 `duplicate` (a repeated question in the same conversation or an exact repeat of an earlier
 accepted question in the same context).
 
+`complete` also rejects a reply with an unfinished answer, in the history or the final one: an
+answer that ends with a colon, or inside a fenced code block that it does not close. A model
+sometimes writes "Run the following command:" and leaves the command in the quote, with a normal
+`finish_reason`. An answer that is whole and ends with a colon is rejected too.
+
 A quote is a passage of the document when it is in the text byte for byte. A model seldom copies
 that exactly, so a quote also counts when it reads the same as a passage under four
 equalities and no other: every run of white space is one space, and white space around the
@@ -552,8 +557,10 @@ The labels file is written by hand, one JSON object per line, one line for each 
 ```
 
 - `index` is the record's `index`.
-- `grounded` is `true` when the source supports every answer in the record. For an
-  unanswerable final question, neither the history nor any sampled document may answer it.
+- `grounded` is `true` when the source supports every answer in the record. A supported answer
+  that covers only part of its question is still grounded; one whose omission changes what it
+  says is not. For an unanswerable final question, neither the history nor any sampled document
+  may answer it.
 - `duplicate_of` is the `index` of an earlier record of the same `data.jsonl` that asks the same
   thing in context, or `null`.
 
