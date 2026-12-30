@@ -73,6 +73,11 @@ All notable changes to this project are documented in this file. The format foll
   passage. Every word must still be there in order; case, the info string of a code fence and `…`
   still count as differences, and a dataset is still checked byte for byte by `datagen judge` and
   `datagen calibrate`.
+- In a `qa` recipe, the `complete` filter also rejects a reply with an answer that ends with a
+  colon or inside a code block it does not close, such as "Run the following command:" with no
+  command. Datasets written before are still read by `datagen judge` and `datagen calibrate`.
+  Running a recipe again into the directory of one that holds such an answer is refused: use a
+  new directory.
 - `datagen judge` refuses a `--judge-*` value that is not valid UTF-8, before any model call:
   its manifest could not name that model as given.
 
