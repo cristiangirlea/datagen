@@ -2,6 +2,7 @@
 package sections
 
 import (
+	"regexp"
 	"strings"
 	"unicode/utf8"
 
@@ -35,6 +36,39 @@ func Split(text string, max int) []string {
 	}
 	flush()
 	return docs
+}
+
+// listMarker is one bullet or number of a list item, with the space after it.
+var listMarker = regexp.MustCompile(`^(?:[-*+]|[0-9]{1,9}[.)])[ \t]+`)
+
+// EndsInFence reports whether the text ends inside a fenced code block. Unlike Split it takes a fence at any
+// indentation, right after a list marker and in a block quote, whose end closes it.
+func EndsInFence(text string) bool {
+	var char byte
+	length := 0
+	inQuote := false
+	// Line ends after the last line are no line that ends a quote.
+	for line := range strings.SplitSeq(strings.TrimRight(text, " \t\r\n"), "\n") {
+		line = strings.Trim(line, " \t\r")
+		plain := strings.TrimLeft(line, "> \t")
+		quoted := strings.HasPrefix(line, ">")
+		if length > 0 && inQuote && !quoted {
+			length = 0
+		}
+		if length > 0 {
+			// Outside a quote a ">" is part of the code.
+			if inQuote {
+				line = plain
+			}
+			if closesFence(line, char, length) {
+				length = 0
+			}
+			continue
+		}
+		inQuote = quoted
+		opensFence(plain[len(listMarker.FindString(plain)):], &char, &length)
+	}
+	return length > 0
 }
 
 // indented returns the line without up to three leading spaces; four make it indented code, which is neither heading nor fence.

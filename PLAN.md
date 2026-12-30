@@ -269,6 +269,27 @@ recipe ─► source ─► sample (seeded) ─► generate (schema-constrained)
   accepted both times, 30 were rejected only before and 20 only after (sign test, p = 0.20), and
   the judge had kept 18 of the 22 two-part questions. "Why" questions stay the weakest type, with
   15 of 29 rejected before and 12 of 31 after.
+- **`complete` rejects an unfinished answer (2026-12-30, issue #38).** An answer that ends with a
+  colon or leaves a code block open announces content it does not give; the content is often only
+  in the quote. The server reports a normal finish, and the judge sees the quote and mostly keeps
+  the record. The replies of the two runs above, filtered again from the cache:
+
+  | Answerable records | First prompt | One thing only |
+  | --- | ---: | ---: |
+  | Accepted before the check | 239 | 244 |
+  | Unfinished answers among them | 12 | 11 |
+  | Of those, kept by the judge | 10 | 9 |
+
+  Of the 40 labelled answers it rejects three, of which one is labelled unsupported. The other two
+  (39 and 265) are supported and end in a dangling "The document states:" or "Yes, it does:".
+  The check stays in `complete`: a filter of its own would change the list of filters in the
+  manifest, and the judge pass would refuse every earlier dataset.
+- **One verdict of the judge, not two (2026-12-30).** The labels call a supported answer to half of
+  a question grounded, and the judge rejects some of those. A trial asked it for two verdicts in one
+  reply, support and completeness. On the 40 labelled answers, with completeness marked by hand
+  before the trial, either way rejected 9 of the 13 that are unsupported or incomplete and none of
+  the others. Of the unsupported ones alone, two verdicts found 4 of 8 and one verdict 5. One
+  wording was tried. The judge keeps its single verdict.
 - The sample was drawn after generation. These results cannot assess the 49 records
   rejected during generation or estimate precision and recall for the whole pipeline.
 - Bridge input limit.

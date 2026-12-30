@@ -83,3 +83,41 @@ func TestShortSectionIsNotRestyled(t *testing.T) {
 	text := "# A\n\n\npara  \n\n\nnext\t"
 	check(t, "under max", text, 100, []string{text})
 }
+
+func TestEndsInFence(t *testing.T) {
+	cases := []struct {
+		name string
+		text string
+		want bool
+	}{
+		{"no text", "", false},
+		{"no fence", "Run `make`.", false},
+		{"closed", "```sh\nmake\n```\nDone.", false},
+		{"open", "```sh\nmake", true},
+		{"only the opening line", "Run:\n```sh", true},
+		{"Windows line ends", "```sh\r\nmake\r\n```\r\n", false},
+		{"tildes, with backticks inside", "~~~\n```\n~~~", false},
+		{"tildes left open", "~~~\n```", true},
+		{"closed by a longer fence", "```\nmake\n`````", false},
+		{"not closed by a shorter fence", "````\nmake\n```", true},
+		{"not closed by a fence with an info string", "```\nmake\n```sh", true},
+		{"in a bullet", "- ```sh\n  make\n  ```", false},
+		{"in a numbered item, deeper than a paragraph", "10. Run:\n\n    ```sh\n    make\n    ```", false},
+		{"left open in a numbered item", "1. ```sh\n   make", true},
+		{"in a quote", "> ```sh\n> make\n> ```", false},
+		{"left open in a quote", "> ```sh\n> make", true},
+		{"left open in a quote, with line ends after it", "> ```sh\n> make\n\n", true},
+		{"closed in a quote, with a line end after it", "> ```sh\n> make\n> ```\n", false},
+		{"ended with its quote", "> ```sh\n> make\n\nDone.", false},
+		{"a block right after a quote that ends one", "> ```\n> a\n```\nb", true},
+		{"a quote sign inside a block", "```\n> ```\n```", false},
+		{"a second block left open", "```\na\n```\n```\nb", true},
+		{"three backticks in a sentence", "A fence starts with ``` on its own line.", false},
+		{"a code span on its own line", "```make```", false},
+	}
+	for _, tc := range cases {
+		if got := EndsInFence(tc.text); got != tc.want {
+			t.Errorf("%s: EndsInFence(%q) = %v, want %v", tc.name, tc.text, got, tc.want)
+		}
+	}
+}
