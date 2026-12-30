@@ -13,7 +13,25 @@ import (
 	"github.com/cristiangirlea/datagen/internal/corpus"
 	"github.com/cristiangirlea/datagen/internal/qa"
 	"github.com/cristiangirlea/datagen/internal/schema"
+	"github.com/cristiangirlea/datagen/internal/sections"
 )
+
+// hasUnfinishedAnswer looks at every answer the record is to have. Content that is not a reply is left to the schema filter.
+func hasUnfinishedAnswer(r Record) bool {
+	if r.Document == nil && r.HistoryDocument == nil {
+		return false
+	}
+	reply, err := qa.ParseReply(r.Content)
+	if err != nil {
+		return false
+	}
+	return (r.Document != nil && unfinished(reply.Answer)) || slices.ContainsFunc(reply.History, func(t qa.Turn) bool { return unfinished(t.Answer) })
+}
+
+// unfinished reports whether the answer ends with a colon or leaves a code block open.
+func unfinished(answer string) bool {
+	return strings.HasSuffix(strings.TrimSpace(answer), ":") || sections.EndsInFence(answer)
+}
 
 // Grounded checks every quote against the first sampled document after schema validation.
 type Grounded struct {
@@ -86,7 +104,7 @@ const repeatedQuestion = "the conversation repeats a question"
 func CanGive(name, reason string, document *corpus.Document, hasHistory bool, accepted func(index int) bool) bool {
 	switch name {
 	case "complete":
-		return reason == reasonCutOff || reason == reasonEmpty
+		return reason == reasonCutOff || reason == reasonEmpty || (reason == reasonUnfinished && document != nil)
 	case "schema":
 		return slices.Contains([]string{reasonTwice, reasonRange, reasonNotJSON, reasonNoFit, (&schema.DepthError{}).Error()}, reason)
 	case "grounded":
