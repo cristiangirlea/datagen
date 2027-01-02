@@ -52,6 +52,11 @@ type Task struct {
 	Gate        []string `json:"gate"`
 }
 
+// ValidTaskID reports whether a decoded id is one a task may have: 1 to 64 letters, digits, '_' or '-', all ASCII.
+func ValidTaskID(id string) bool {
+	return namePattern.MatchString(id)
+}
+
 const scenarioSchema = `{"type":"object","properties":{"scenario":{"type":"string","minLength":1,"maxLength":1024}},"required":["scenario"],"additionalProperties":false}`
 
 func (r *Recipe) validateTasks(members map[string]any) error {
@@ -81,7 +86,7 @@ func (r *Recipe) validateTasks(members map[string]any) error {
 	seen := make(map[string]bool)
 	for i, t := range r.Tasks {
 		switch {
-		case !namePattern.MatchString(t.ID):
+		case !ValidTaskID(t.ID):
 			return fmt.Errorf("task %d: id must be 1 to 64 letters, digits, '_' or '-'", i)
 		case seen[t.ID]:
 			return fmt.Errorf("task %d: duplicate id", i)

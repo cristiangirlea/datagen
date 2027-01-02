@@ -1,4 +1,4 @@
-// Command datagen generates a dataset directory from a recipe, and has a second model judge one.
+// Command datagen generates a dataset directory from a recipe, has a second model judge one, and compares two.
 package main
 
 import (
@@ -20,7 +20,9 @@ const usage = `usage: datagen run <recipe.json> -o <dir> [--parallel N] [--cache
        datagen judge <recipe.json> --in <dir> -o <dir> [--parallel N] [--cache DIR]
                      [--judge-endpoint URL] [--judge-model ID] [--judge-file-sha256 HEX] [--judge-family NAME]
        datagen calibrate <recipe.json> --in <dir> --labels <file> [--judged <dir>]
-       datagen corpus -o <corpus.jsonl> [--max-chars N] <file.md | dir>...`
+       datagen corpus -o <corpus.jsonl> [--max-chars N] <file.md | dir>...
+       datagen diff <old-dir> <new-dir> [-o <report.json>]
+       datagen nightly <recipe.json> --root <dir> --date YYYY-MM-DD [--parallel N]`
 
 func main() {
 	// The HTTP transport logs bytes a server sends unasked, and those can repeat a prompt.
@@ -49,6 +51,10 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		return calibrate(ctx, args[1:], stdout, stderr)
 	case "corpus":
 		return buildCorpus(ctx, args[1:], stdout, stderr)
+	case "diff":
+		return diffDatasets(ctx, args[1:], stdout, stderr)
+	case "nightly":
+		return nightlyRun(ctx, args[1:], stdout, stderr)
 	case "help", "-h", "--help":
 		fmt.Fprintln(stdout, usage)
 		return 0
@@ -87,26 +93,34 @@ func (c common) parse(fs *flag.FlagSet, args []string, stdout, stderr io.Writer)
 
 // recipeArg parses the flags and returns the one recipe file, or the exit code when the arguments already decided it.
 func recipeArg(fs *flag.FlagSet, args []string, stdout, stderr io.Writer) (recipe string, code int, done bool) {
-	var recipes []string
-	// The flag package stops at the first positional argument; flags may follow the recipe.
-	for rest := args; len(rest) > 0; {
-		if err := fs.Parse(rest); err != nil {
-			if errors.Is(err, flag.ErrHelp) {
-				fmt.Fprintln(stdout, usage)
-				return "", 0, true
-			}
-			return "", usageError(stderr, err.Error()), true
-		}
-		rest = fs.Args()
-		if len(rest) > 0 {
-			recipes = append(recipes, rest[0])
-			rest = rest[1:]
-		}
+	recipes, code, done := positionals(fs, args, stdout, stderr)
+	if done {
+		return "", code, true
 	}
 	if len(recipes) != 1 {
 		return "", usageError(stderr, "expected one recipe file"), true
 	}
 	return recipes[0], 0, false
+}
+
+// positionals parses the flags and returns the other arguments, or the exit code when the arguments already decided it.
+func positionals(fs *flag.FlagSet, args []string, stdout, stderr io.Writer) (given []string, code int, done bool) {
+	// The flag package stops at the first positional argument; flags may follow it.
+	for rest := args; len(rest) > 0; {
+		if err := fs.Parse(rest); err != nil {
+			if errors.Is(err, flag.ErrHelp) {
+				fmt.Fprintln(stdout, usage)
+				return nil, 0, true
+			}
+			return nil, usageError(stderr, err.Error()), true
+		}
+		rest = fs.Args()
+		if len(rest) > 0 {
+			given = append(given, rest[0])
+			rest = rest[1:]
+		}
+	}
+	return given, 0, false
 }
 
 func runRecipe(ctx context.Context, args []string, stdout, stderr io.Writer) int {

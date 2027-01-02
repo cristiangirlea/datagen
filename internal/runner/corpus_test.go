@@ -264,3 +264,54 @@ func TestBuildCorpusLeavesNoFileOnFailure(t *testing.T) {
 		t.Errorf("after a cancelled build the folder holds %v, want %v", after, before)
 	}
 }
+
+func TestPublishedCleanupFailureLeavesReport(t *testing.T) {
+	dir := t.TempDir()
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	real := rootfile.Link
+	t.Cleanup(func() { rootfile.Link = real })
+	rootfile.Link = func(root *os.Root, from, to string) error {
+		if err := real(root, from, to); err != nil {
+			return err
+		}
+		return root.Remove(from)
+	}
+	err = publishOnce(t.Context(), root, "report.json", []byte("{}\n"))
+	var cleanup *publishedCleanupError
+	if !errors.As(err, &cleanup) {
+		t.Fatalf("expected committed cleanup failure, got %v", err)
+	}
+	if got := string(mustRead(t, filepath.Join(dir, "report.json"))); got != "{}\n" {
+		t.Fatalf("report=%q", got)
+	}
+	rootfile.Link = real
+	if err := publishOnce(t.Context(), root, "report.json", []byte("different")); err == nil {
+		t.Fatal("overwrote report")
+	}
+	if got := string(mustRead(t, filepath.Join(dir, "report.json"))); got != "{}\n" {
+		t.Fatalf("report=%q", got)
+	}
+}
+
+func TestBuildCorpusSaysWhatACleanupFailureLeft(t *testing.T) {
+	dir := markdownFolder(t, map[string]string{"a.md": "# A\na"})
+	real := rootfile.Link
+	t.Cleanup(func() { rootfile.Link = real })
+	rootfile.Link = func(root *os.Root, from, to string) error {
+		if err := real(root, from, to); err != nil {
+			return err
+		}
+		return root.Remove(from)
+	}
+	_, err := BuildCorpus(t.Context(), CorpusOptions{Out: "out.jsonl", MaxChars: 8192, Paths: []string{"a.md"}})
+	if err == nil || !strings.HasPrefix(err.Error(), "output out.jsonl: the corpus is written, but its temporary file is left: ") {
+		t.Errorf("err = %v", err)
+	}
+	if got := string(mustRead(t, filepath.Join(dir, "out.jsonl"))); !strings.Contains(got, `"text":`) {
+		t.Errorf("the corpus holds %q", got)
+	}
+}

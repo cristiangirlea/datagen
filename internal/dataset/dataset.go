@@ -155,6 +155,8 @@ type Expect struct {
 	Judged bool
 	// Judge is the judge and the input of that pass: a judged dataset of another judge or input is refused before any call, not at the publish.
 	Judge *JudgeInfo
+	// any is set by OpenComplete only: the directory is read whatever recipe, corpus or pass it is of.
+	any bool
 }
 
 // Dir is the output directory, opened once for the whole run: every later step works in the directory that was checked, whatever the path leads to by then.
@@ -562,6 +564,10 @@ type Input struct {
 	// Data and Rejects are the two files, each with the SHA-256 its manifest records.
 	Data    *os.File
 	Rejects *os.File
+	// Directory identifies the actual opened directory, not its mutable name.
+	Directory os.FileInfo
+	// manifest is the file ManifestText was read from.
+	manifest *os.File
 }
 
 // OpenInput refuses a directory that is not a complete generated dataset of this recipe. Nothing in it is written or created. Call Close when done.
@@ -574,21 +580,67 @@ func OpenJudged(dir, recipeSHA256, inputManifestSHA256, instructionsSHA256 strin
 	return openInput(dir, Expect{Recipe: recipeSHA256, Judged: true, Judge: &JudgeInfo{InputManifestSHA256: inputManifestSHA256, InstructionsSHA256: instructionsSHA256}})
 }
 
+// OpenComplete is OpenInput for a complete dataset of any recipe, generated or judged, by a judge with any instructions that are recorded. No recipe says here what the manifest must hold, so its bytes must be the ones this tool writes for its values.
+func OpenComplete(dir string) (*Input, error) {
+	return OpenCompleteContext(context.Background(), dir)
+}
+
+// OpenCompleteContext verifies a complete dataset with cancellable file hash scans.
+func OpenCompleteContext(ctx context.Context, dir string) (*Input, error) {
+	in, err := openInputContext(ctx, dir, Expect{any: true})
+	if err != nil {
+		return nil, err
+	}
+	// Such a manifest is whole, but it is not what this version writes, and what the judge was asked is not known.
+	if in.Manifest.Judge != nil && in.Manifest.Judge.InstructionsSHA256 == "" {
+		in.Close()
+		return nil, errors.New("the judge's instructions are not recorded, as in earlier versions of datagen: judge the input again into a new directory")
+	}
+	// No recipe vouches for the two hashes that a recipe must state.
+	what := ""
+	switch {
+	case !isSHA256(in.Manifest.Model.FileSHA256):
+		what = "model"
+	case in.Manifest.Judge != nil && !isSHA256(in.Manifest.Judge.Model.FileSHA256):
+		what = "judge's model"
+	}
+	if what != "" {
+		in.Close()
+		return nil, fmt.Errorf("%s: the %s has no valid file_sha256", ManifestFile, what)
+	}
+	if text, err := in.Manifest.Text(); err != nil || !bytes.Equal(text, in.ManifestText) {
+		in.Close()
+		return nil, fmt.Errorf("%s is not, byte for byte, as this tool writes it: it was changed after it was written", ManifestFile)
+	}
+	return in, nil
+}
+
 func openInput(dir string, want Expect) (*Input, error) {
+	return openInputContext(context.Background(), dir, want)
+}
+
+func openInputContext(ctx context.Context, dir string, want Expect) (*Input, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	root, err := os.OpenRoot(dir)
 	if err != nil {
 		return nil, err
 	}
 	// Only the open files are kept.
 	defer root.Close()
+	identity, err := root.Stat(".")
+	if err != nil {
+		return nil, err
+	}
 	d := &Dir{root: root, want: want}
-	text, err := d.inputManifest()
+	text, manifest, err := d.inputManifest()
 	if err != nil {
 		return nil, err
 	}
 	m, _ := ours(text)
 	sum := sha256.Sum256(text)
-	in := &Input{Manifest: m, ManifestText: text, ManifestSHA256: hex.EncodeToString(sum[:])}
+	in := &Input{Manifest: m, ManifestText: text, ManifestSHA256: hex.EncodeToString(sum[:]), Directory: identity, manifest: manifest}
 	if in.Data, err = d.open(DataFile); err == nil {
 		in.Rejects, err = d.open(RejectsFile)
 	}
@@ -596,7 +648,7 @@ func openInput(dir string, want Expect) (*Input, error) {
 		err = errors.New("the dataset is incomplete: run its recipe again to finish it")
 	}
 	if err == nil {
-		err = in.Verify()
+		err = in.verifyContext(ctx)
 	}
 	if err != nil {
 		in.Close()
@@ -605,36 +657,51 @@ func openInput(dir string, want Expect) (*Input, error) {
 	return in, nil
 }
 
-// inputManifest is the text of the manifest of a generated dataset of the recipe.
-func (d *Dir) inputManifest() ([]byte, error) {
+// inputManifest is the text of the manifest of the dataset the reader expects, and its file, still open.
+func (d *Dir) inputManifest() ([]byte, *os.File, error) {
 	file, err := d.open(ManifestFile)
 	if errors.Is(err, fs.ErrNotExist) {
-		return nil, fmt.Errorf("there is no %s: not a dataset directory", ManifestFile)
+		return nil, nil, fmt.Errorf("there is no %s: not a dataset directory", ManifestFile)
 	}
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	defer file.Close()
-	text, err := io.ReadAll(io.LimitReader(file, maxManifestBytes+1))
+	text, err := manifestBytes(file)
+	if err == nil {
+		err = d.expected(text)
+	}
 	if err != nil {
-		return nil, err
+		file.Close()
+		return nil, nil, err
 	}
+	return text, file, nil
+}
+
+// manifestBytes reads the file from its first byte, and no further than it takes to see that it is no manifest.
+func manifestBytes(file *os.File) ([]byte, error) {
+	return io.ReadAll(io.NewSectionReader(file, 0, maxManifestBytes+1))
+}
+
+// expected is an error unless the text is the manifest of the dataset the reader expects.
+func (d *Dir) expected(text []byte) error {
 	m, ok := ours(text)
 	switch {
 	case !ok:
-		return nil, fmt.Errorf("%s is not a datagen manifest", ManifestFile)
+		return fmt.Errorf("%s is not a datagen manifest", ManifestFile)
+	case d.want.any:
+		return nil
 	case m.Recipe.SHA256 != d.want.Recipe:
-		return nil, errors.New("the dataset is another recipe's: its manifest names another recipe hash")
+		return errors.New("the dataset is another recipe's: its manifest names another recipe hash")
 	case m.Judge != nil && !d.want.Judged:
-		return nil, errors.New("the dataset is a judged one: judge the generated dataset")
+		return errors.New("the dataset is a judged one: judge the generated dataset")
 	case m.Judge == nil && d.want.Judged:
-		return nil, errors.New("the dataset is a generated one, not a judged one")
+		return errors.New("the dataset is a generated one, not a judged one")
 	case d.want.Judged && m.Judge.InputManifestSHA256 != d.want.Judge.InputManifestSHA256:
-		return nil, errors.New("the judged dataset is of another input: its manifest names another input manifest")
+		return errors.New("the judged dataset is of another input: its manifest names another input manifest")
 	case d.want.Judged && m.Judge.InstructionsSHA256 != d.want.Judge.InstructionsSHA256:
-		return nil, errors.New("the judge had other instructions, from another version of datagen: judge the input again into a new directory")
+		return errors.New("the judge had other instructions, from another version of datagen: judge the input again into a new directory")
 	}
-	return text, nil
+	return nil
 }
 
 // Checked reads one of the two files from its first byte, whatever was read before. Once it is read to its end, matches is an error unless those very bytes have the SHA-256 the manifest records: a caller that checks what it reads has checked the file the manifest names.
@@ -655,9 +722,25 @@ func (in *Input) Checked(name string) (r io.Reader, matches func() error) {
 
 // Verify reads both files again, from their first byte: an error unless each still has the SHA-256 the manifest records.
 func (in *Input) Verify() error {
+	return in.verifyContext(context.Background())
+}
+
+type contextReader struct {
+	ctx context.Context
+	r   io.Reader
+}
+
+func (r contextReader) Read(p []byte) (int, error) {
+	if err := r.ctx.Err(); err != nil {
+		return 0, err
+	}
+	return r.r.Read(p)
+}
+
+func (in *Input) verifyContext(ctx context.Context) error {
 	for _, name := range []string{DataFile, RejectsFile} {
 		r, matches := in.Checked(name)
-		if _, err := io.Copy(io.Discard, r); err != nil {
+		if _, err := io.Copy(io.Discard, contextReader{ctx: ctx, r: r}); err != nil {
 			return fmt.Errorf("%s: %w", name, err)
 		}
 		if err := matches(); err != nil {
@@ -667,9 +750,21 @@ func (in *Input) Verify() error {
 	return nil
 }
 
-// Close releases the two files.
+// VerifyManifest reads manifest.json again: an error unless it still holds ManifestText. The files were checked against those bytes.
+func (in *Input) VerifyManifest() error {
+	text, err := manifestBytes(in.manifest)
+	if err != nil {
+		return fmt.Errorf("%s: %w", ManifestFile, err)
+	}
+	if !bytes.Equal(text, in.ManifestText) {
+		return fmt.Errorf("%s was changed while the dataset was read", ManifestFile)
+	}
+	return nil
+}
+
+// Close releases the files.
 func (in *Input) Close() {
-	for _, file := range []*os.File{in.Data, in.Rejects} {
+	for _, file := range []*os.File{in.manifest, in.Data, in.Rejects} {
 		if file != nil {
 			file.Close()
 		}
