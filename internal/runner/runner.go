@@ -50,6 +50,11 @@ func Run(ctx context.Context, opt Options) (Summary, error) {
 	if err != nil {
 		return Summary{}, err
 	}
+	return runLoaded(ctx, opt, rec)
+}
+
+func runLoaded(ctx context.Context, opt Options, rec *recipe.Recipe) (Summary, error) {
+	var err error
 	// The token is read and checked first: a run that cannot reach its bridge makes no model call either.
 	// So is every document a record may be scored against: one beyond the bridge's limit is known before the first call.
 	var client *bridge.Client

@@ -1,9 +1,11 @@
 package dataset
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"io"
 	"os"
 	"path/filepath"
@@ -21,7 +23,7 @@ const (
 func qaManifest() Manifest {
 	m := sampleManifest()
 	m.Recipe.Kind = "qa"
-	m.Model.Family = "family-a"
+	m.Model.Family, m.Model.FileSHA256 = "family-a", otherCorpusSHA
 	m.Corpus = &CorpusInfo{SHA256: corpusSHA, Documents: 3}
 	return m
 }
@@ -378,6 +380,88 @@ func TestOpenInput(t *testing.T) {
 	})
 }
 
+func TestOpenCompleteTakesADatasetOfAnyRecipeAsItWasWritten(t *testing.T) {
+	const line = `{"index":0,"question":"q"}`
+	for name, m := range map[string]Manifest{"generated": qaManifest(), "judged": judgedManifest()} {
+		dir := t.TempDir()
+		publish(t, dir, Expect{Recipe: recipeSHA, Corpus: corpusSHA, Judged: m.Judge != nil}, m, line, "")
+		in, err := OpenComplete(dir)
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		in.Close()
+		if got := names(t, dir); !reflect.DeepEqual(got, finalNames) {
+			t.Errorf("%s: reading it left %v", name, got)
+		}
+
+		// The same values in other bytes.
+		seed(t, dir, map[string]string{"manifest.json": read(t, dir, "manifest.json") + "\n"})
+		if in, err := OpenComplete(dir); err == nil {
+			in.Close()
+			t.Errorf("%s: a manifest with other spacing was accepted", name)
+		} else if want := "manifest.json is not, byte for byte, as this tool writes it: it was changed after it was written"; err.Error() != want {
+			t.Errorf("%s: err = %v, want %q", name, err, want)
+		}
+	}
+}
+
+func TestOpenCompleteRefusesAModelHashNoRecipeCanHave(t *testing.T) {
+	for _, hash := range []string{"", "invalid", strings.Repeat("a", 62), strings.Repeat("a", 66), strings.Repeat("g", 64)} {
+		for what, m := range map[string]Manifest{"model": qaManifest(), "judge's model": judgedManifest()} {
+			if what == "model" {
+				m.Model.FileSHA256 = hash
+			} else {
+				judge := *m.Judge
+				judge.Model.FileSHA256 = hash
+				m.Judge = &judge
+			}
+			dir := t.TempDir()
+			publish(t, dir, Expect{Recipe: recipeSHA, Corpus: corpusSHA, Judged: m.Judge != nil}, m, `{"index":0}`, "")
+			in, err := OpenComplete(dir)
+			if err == nil {
+				in.Close()
+			}
+			if want := "manifest.json: the " + what + " has no valid file_sha256"; err == nil || err.Error() != want {
+				t.Errorf("%s with %q: err = %v, want %q", what, hash, err, want)
+			}
+		}
+	}
+}
+
+func TestJudgeInstructionsDecideForOpenJudgedOnly(t *testing.T) {
+	const line = `{"index":0,"question":"q"}`
+	dir := t.TempDir()
+	publish(t, dir, Expect{Recipe: recipeSHA, Corpus: corpusSHA, Judged: true}, judgedManifest(), line, "")
+	if in, err := OpenJudged(dir, recipeSHA, recipeSHA, otherCorpusSHA); err == nil {
+		in.Close()
+		t.Error("OpenJudged accepted a judge with other instructions")
+	} else if want := "the judge had other instructions, from another version of datagen: judge the input again into a new directory"; err.Error() != want {
+		t.Errorf("OpenJudged: err = %v, want %q", err, want)
+	}
+	in, err := OpenComplete(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	in.Close()
+	if in.Manifest.Judge.InstructionsSHA256 != corpusSHA {
+		t.Errorf("OpenComplete read the instructions hash %q", in.Manifest.Judge.InstructionsSHA256)
+	}
+
+	// As a version before the member wrote it: whole, not changed later, and the error says so.
+	const member = "    \"instructions_sha256\": \"" + corpusSHA + "\",\n"
+	text := read(t, dir, "manifest.json")
+	if strings.Count(text, member) != 1 {
+		t.Fatalf("the manifest has no one line %q:\n%s", member, text)
+	}
+	seed(t, dir, map[string]string{"manifest.json": strings.Replace(text, member, "", 1)})
+	if in, err := OpenComplete(dir); err == nil {
+		in.Close()
+		t.Error("OpenComplete accepted a judge whose instructions are not recorded")
+	} else if want := "the judge's instructions are not recorded, as in earlier versions of datagen: judge the input again into a new directory"; err.Error() != want {
+		t.Errorf("OpenComplete: err = %v, want %q", err, want)
+	}
+}
+
 func TestCheckedReaderVouchesOnlyForTheBytesItGave(t *testing.T) {
 	const line, rejects = `{"index":0,"question":"q"}`, `{"index":1,"filter":"schema","reason":"r","raw":"x"}` + "\n"
 	const changed = " does not match its manifest: the dataset is incomplete or was changed after it was written"
@@ -508,5 +592,27 @@ func remove(t *testing.T, dir, name string) {
 	t.Helper()
 	if err := os.Remove(filepath.Join(dir, name)); err != nil {
 		t.Fatal(err)
+	}
+}
+
+type cancelAfterRead struct {
+	cancel context.CancelFunc
+	reads  int
+}
+
+func (r *cancelAfterRead) Read(p []byte) (int, error) {
+	r.reads++
+	p[0] = 1
+	r.cancel()
+	return 1, nil
+}
+
+func TestContextReaderCancelsBetweenReads(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	r := &cancelAfterRead{cancel: cancel}
+	n, err := io.Copy(io.Discard, contextReader{ctx: ctx, r: r})
+	if n != 1 || !errors.Is(err, context.Canceled) || r.reads != 1 {
+		t.Fatalf("n=%d err=%v reads=%d", n, err, r.reads)
 	}
 }
