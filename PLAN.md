@@ -346,8 +346,8 @@ recipe ─► source ─► sample (seeded) ─► generate (schema-constrained)
 ### [ ] P4: in the cluster
 - A nightly job on the local cluster (or a job type on hrn-server once it exists).
 - The model stays on the Windows host: GPU access from k3d containers on Docker Desktop is not
-  available for this AMD card, so the cluster calls the host's endpoint
-  (`host.k3d.internal`). Revisit only if `inference` moves to a Linux host.
+  available for this AMD card, so the cluster calls the host's endpoint, through a forwarder in the
+  pod (docs/nightly.md, "Limits to respect"). Revisit only if `inference` moves to a Linux host.
 - Prerequisite, offline: `datagen diff` verifies two dataset directories and reports the
   added, removed and changed accepted records and the manifest members that differ, as JSON.
   Its tests use synthetic datasets only.
@@ -355,8 +355,9 @@ recipe ─► source ─► sample (seeded) ─► generate (schema-constrained)
   [docs/nightly.md](docs/nightly.md). The local `datagen nightly` wrapper picks the latest
   earlier manifest-present night, checks compatibility before generation and verifies retries
   without replacing reports. It refuses recipes that ask for redaction and earlier nights that
-  were redacted, since nothing here redacts yet. Its synthetic dry run is in the CLI tests. Still
-  to do: the owner's decisions listed there and the scheduled job.
+  were redacted, since nothing here redacts yet. Its synthetic dry run is in the CLI tests.
+- The nightly job was scheduled on 2027-01-02, on the maintainer's own cluster; its manifests are not in
+  this repository. Still to do: two nights that it started, compared.
 - **Done when:** a scheduled run writes a dataset and the next night's run is diffed against it. Tests, a dry run and runs started by hand do not count.
 
 ## Left out on purpose
