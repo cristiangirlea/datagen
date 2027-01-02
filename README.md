@@ -699,7 +699,7 @@ with a `bridge` or a `redaction` member and an earlier night that was judged or 
 manifest has a `redaction` member or does not list exactly the filters of its kind in order (a
 filter named `redact`, for example). Redaction is not supported yet; a `schema` property may still
 be called `redaction` or `redact`, as it is only data. [docs/nightly.md](docs/nightly.md) has the steps, the limits and
-what is still to be decided before it runs on a schedule.
+the decisions behind running it on a schedule.
 
 ### The dataset directory
 

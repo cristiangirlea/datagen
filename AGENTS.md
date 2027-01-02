@@ -4,7 +4,7 @@ Synthetic data for evals and test fixtures, generated with a local model: questi
 for retrieval evals, agent tasks for `hrn-evals`, and structured records (invoices, job postings)
 for application tests. **Built so far:** `datagen run` for `record`, `task` and `qa` recipes (the cache, the
 write-once dataset directory; bridge signals on `qa` records), `datagen judge`, `datagen calibrate` and `datagen corpus` (a corpus
-from Markdown in sections under the bridge's limit), `datagen diff` and `datagen nightly` (run by hand; nothing is scheduled); `PLAN.md` says what is next.
+from Markdown in sections under the bridge's limit), `datagen diff` and `datagen nightly` (one dated run; its schedule is not in this repository); `PLAN.md` says what is next.
 
 `PLAN.md` is the work queue and holds every decision with its reason (language, model, storage,
 filters, contracts). A session reads it first, takes the first unchecked phase whose
@@ -18,7 +18,7 @@ and its reason.
 | `README.md` | What the repository is for, and how to run a recipe, the judge pass and the calibration. |
 | `cmd/datagen/` | The command: `datagen run <recipe.json> -o <dir> [--parallel N] [--cache DIR]`, `datagen judge <recipe.json> --in <dir> -o <dir>`, `datagen calibrate <recipe.json> --in <dir> --labels <file> [--judged <dir>]`, `datagen corpus -o <corpus.jsonl> [--max-chars N] <file.md \| dir>...`, `datagen diff <old-dir> <new-dir> [-o <report.json>]` and `datagen nightly <recipe.json> --root <dir> --date YYYY-MM-DD [--parallel N]`. |
 | `internal/` | `recipe` (parse, validate, sample), `corpus` (the documents of a `qa` recipe), `sections` (Markdown cut into documents under a character limit), `qa` (its reply schemas, its record and the bridge numbers on it), `schema` (the JSON Schema subset), `model` (the chat call), `bridge` (the bridge's job API: rerank and embed), `cache`, `filter` (the chain; grounded, duplicate, judge), `dataset` (the three files, written once, and read by a later pass), `rootfile` (the checked open and the hard-link probe both use), `runner` (ties them together: `Run`, `Judge`, `Calibrate`, `BuildCorpus`, `Diff`, `Nightly`). |
-| `docs/nightly.md` | The steps and limits of a nightly run, and what is undecided before it is scheduled. |
+| `docs/nightly.md` | The steps and limits of a nightly run, and the decisions behind it. |
 | `examples/` | Recipes the README refers to, and the corpus of the `qa` one; invented content only. |
 | `.github/workflows/ci.yml` | CI on GitHub's runners, Linux and Windows. `.claude/skills/check/` runs the same commands. |
 | `scripts/scrub-check.sh` | Fails when a file or commit holds a word of the owner's private list; the owner runs it before publishing or merging. |

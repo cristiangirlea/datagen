@@ -1,6 +1,7 @@
 # The nightly run: design and dry run
 
-A design for P4 of [PLAN.md](../PLAN.md). **Nothing here is deployed or scheduled**.
+The design for P4 of [PLAN.md](../PLAN.md). **Nothing in this repository schedules it**: the nightly
+job, scheduled on 2027-01-02, and its recipe belong to the maintainer's own cluster.
 The local wrapper is `datagen nightly <recipe.json> --root <existing-dir> --date YYYY-MM-DD [--parallel N]`.
 It uses `datagen run` generation and `datagen diff` verification without changing the recipe seed.
 The command calls the configured trusted local model unless replies are already cached.
@@ -40,22 +41,27 @@ dataset that changed after it was written is what the check is there to find.
 A difference is not a failure (`diff` exits 0). Whether some difference should raise an alert is
 left open until there are real reports to look at.
 
-## Decisions for the owner
+## Decisions
 
-- **A cache for each night (local wrapper behavior; deployment decision pending).** With one shared cache, a second night of the same recipe
+Settled with the scheduled job on 2027-01-02.
+
+- **A cache for each night.** With one shared cache, a second night of the same recipe
   makes no model call and writes the same bytes. `identical: true` would then show that the plumbing
   works and say nothing about the model. The seed alone does not reproduce replies under
   concurrency (PLAN.md, P0), so with a fresh cache some `changed` records are expected even when
   nothing else changed.
-- **The recipe stays the same between nights (deployment decision pending).** The local wrapper
+- **The recipe stays the same between nights.** The local wrapper
   refuses a changed seed, since changing it would make nearly every record `changed` and the
   counts say little. Recipe changes with a stable name and seed remain comparable.
-- **How long to keep nights.** Deleting one must leave the latest whole night in place.
+- **Every night is kept.** The scheduled recipe's take about 120 KB each. Should nights ever be deleted,
+  the latest whole one must stay.
 
 ## Limits to respect
 
 - The model stays on the Windows host. The wrapper accepts only literal loopback addresses,
-  `localhost` and `host.k3d.internal`, the intended cluster host. These names rely on trusted
+  `localhost` and `host.k3d.internal`. That last name does not resolve in every k3d cluster, and a
+  model server that checks the `Host` header refuses it, so the scheduled job calls `127.0.0.1` and a
+  forwarder in the pod passes the calls on to the host. These names rely on trusted
   local DNS/network configuration; the allowlist is not a network sandbox and cannot prove a
   server will not forward requests. The model client sends no credentials, uses no proxy and
   follows no redirects. A cluster deployment still requires owner verification of endpoint and
@@ -80,7 +86,8 @@ left open until there are real reports to look at.
 
   Supporting redaction later means changing these checks on purpose.
 - The volume must support hard links, for the dataset, the cache and `diff.json`.
-- One run at a time (future `concurrencyPolicy: Forbid`), as the model server has four slots.
+- One run at a time (`concurrencyPolicy: Forbid`, and a lock on the volume for jobs started by hand),
+  as the model server has four slots.
   The local command accepts 1–4 workers but does not schedule or lock concurrent invocations.
   Use an existing caller-controlled root; directory aliases in the dated tree are refused.
   Do not concurrently rename or replace directory trees or change the recipe during a run.
@@ -116,8 +123,8 @@ per-night caches, first-night behavior, previous date selection, exact retry, co
 partial publication and recovery, and a corrupt latest earlier night.
 `TestNightlyRefusesARedactionRecipeBeforeAnyEffect` and
 `TestNightlyRefusesARedactedManifestBeforeGeneration` cover the last two rows, and
-`TestNightlyAllowsSchemaPropertiesNamedRedaction` the schema names that are allowed. The schedule
-remains unwritten.
+`TestNightlyAllowsSchemaPropertiesNamedRedaction` the schema names that are allowed. These
+tests start no schedule.
 
 ## What closes P4
 
