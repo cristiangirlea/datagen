@@ -7,6 +7,12 @@ All notable changes to this project are documented in this file. The format foll
 
 ### Added
 
+- `datagen diff <old-dir> <new-dir> [-o <report.json>]` verifies two datasets and reports, as JSON,
+  how many accepted records were added, removed or changed, and which manifest members differ.
+- `datagen nightly <recipe.json> --root <dir> --date YYYY-MM-DD` runs a recipe into a directory for
+  that date and compares it with the latest earlier date that has a manifest. If that dataset is
+  damaged, or has another name, kind or seed, the run stops before any model call. It schedules
+  nothing.
 - [QA conversations](examples/followups.json) support one to four turns with the optional
   `turns` setting. Earlier answers include source quotes. The final question can be
   unanswerable. The separate judge checks whether the follow-up fits the conversation
