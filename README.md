@@ -16,7 +16,9 @@ for the later filters (see [PLAN.md](PLAN.md)).
 records against a schema) and for `qa` recipes (questions and answers over a corpus of
 documents), the bridge signals recorded for `qa` records, the judge pass, in which a second
 model checks a `qa` dataset, `datagen calibrate`, which measures the filters against labels,
-and `datagen corpus`, which builds a corpus from Markdown. A `task` recipe generates coding
+`datagen corpus`, which builds a corpus from Markdown, `datagen diff`, which verifies two
+datasets and counts what changed between them, and `datagen nightly`, a local wrapper that runs a
+recipe for a given date and compares it with the night before. A `task` recipe generates coding
 scenarios with fixed acceptance criteria and test commands. QA recipes can generate
 follow-up questions. Automatic redaction through the bridge is still planned.
 
@@ -600,6 +602,104 @@ A `-` is a share with nothing to share: no record rejected, or none bad. The lab
 records generation accepted, so what the generation filters already rejected is not in these
 numbers. A dataset written without a `bridge` member has no numbers to try. The tool chooses no
 cut-off. [PLAN.md](PLAN.md) records the measurements and why both cut-offs remain disabled.
+
+### Comparing two datasets
+
+```
+./datagen diff out/monday out/tuesday -o tuesday-diff.json
+```
+
+`datagen diff <old-dir> <new-dir> [-o <report.json>]`
+
+verifies two dataset directories and reports, as JSON, how the second differs from the first. It
+needs no recipe, corpus, cache or model, and writes to neither directory. Both must hold the same
+kind of recipe's data; a generated dataset can be compared with its judged one.
+
+```json
+{
+  "format": 1,
+  "kind": "record",
+  "identical": false,
+  "old": {
+    "manifest_sha256": "<64 hex characters>",
+    "recipe_sha256": "<64 hex characters>",
+    "counts": {
+      "records": 6,
+      "accepted": 5,
+      "rejected": 1
+    }
+  },
+  "new": {
+    "manifest_sha256": "<64 hex characters>",
+    "recipe_sha256": "<64 hex characters>",
+    "counts": {
+      "records": 6,
+      "accepted": 6,
+      "rejected": 0
+    }
+  },
+  "accepted": {
+    "added": 1,
+    "removed": 0,
+    "changed": 2,
+    "unchanged": 3
+  },
+  "recipe_differs": [],
+  "provenance_differs": [
+    "model.file_sha256"
+  ],
+  "results_differ": [
+    "counts.accepted",
+    "counts.rejected",
+    "files.data.jsonl.sha256",
+    "files.rejects.jsonl.sha256",
+    "filters"
+  ]
+}
+```
+
+- `identical` is true when the two manifests are the same bytes. They hold the hashes of both JSONL
+  files, so rejects that differ make it false even when no accepted record changed: then
+  `results_differ` holds `files.rejects.jsonl.sha256` and not `files.data.jsonl.sha256`.
+- `accepted` counts accepted records only. A `task` record is matched by its `id`, any other by its
+  index in the recipe (for a `record` dataset, whose lines do not state it, the index is worked out
+  from `rejects.jsonl`). A matched record whose line differs in any byte, bridge numbers included,
+  is `changed`. When the recipe changed, the same index can be another request: read the counts
+  together with `recipe_differs`.
+- `recipe_differs`, `provenance_differs` and `results_differ` name the manifest members that differ
+  (`recipe.sha256`; `endpoint`, `model.id`, `sampling.temperature`, `seed`, `corpus.sha256`,
+  `judge` and so on; for the results those under `counts` and `files`, and `filters`), sorted. A member that only one side has is named alone. Their values are in
+  the two manifests. Two datasets judged by versions of datagen with other judge instructions can
+  be compared: `judge.instructions_sha256` is then among the names.
+- The report has no text or id of a record, no reject reason, no path and no time. The same two
+  datasets always give the same bytes.
+- **What is refused:** a dataset with a file missing, a file that does not have the SHA-256 its
+  manifest records, a manifest that is not byte for byte as this tool writes it, a judged dataset
+  from before `instructions_sha256` was recorded (judge its input again), or files that
+  contradict the manifest's counts and filters. This shows that a dataset is whole, not who wrote
+  it: unlike `judge`, the command has no recipe to hold the records to. The comparison is not
+  schema revalidation against the recipe, a semantic quality or privacy check, or release readiness evidence.
+- **Exit codes:** 0 when both were compared, whatever the difference; 1 when one was refused or
+  the report could not be written; 2 for wrong arguments. On a failure nothing goes to stdout.
+- With `-o` the report goes to a file and one line of counts to stdout. The file is written once:
+  an existing one is refused and left as it is. Failure before publication leaves no report;
+  cleanup failure after publication is reported separately and the committed report remains.
+  Its folder must exist, support hard links and be outside both dataset directories and their
+  descendants. Do not concurrently rename or replace directory trees during the comparison.
+  A shell's
+  `> report.json` instead empties an earlier report before the command starts.
+
+### A dated run
+
+`datagen nightly <recipe.json> --root <dir> --date YYYY-MM-DD [--parallel N]`
+
+runs a recipe into `<root>/<recipe name>/<date>/` with a cache of its own and writes `diff.json`
+against the latest earlier night. It schedules nothing. It refuses, before any model call, a recipe
+with a `bridge` or a `redaction` member and an earlier night that was judged or bridged, or whose
+manifest has a `redaction` member or does not list exactly the filters of its kind in order (a
+filter named `redact`, for example). Redaction is not supported yet; a `schema` property may still
+be called `redaction` or `redact`, as it is only data. [docs/nightly.md](docs/nightly.md) has the steps, the limits and
+what is still to be decided before it runs on a schedule.
 
 ### The dataset directory
 

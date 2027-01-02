@@ -348,7 +348,16 @@ recipe ─► source ─► sample (seeded) ─► generate (schema-constrained)
 - The model stays on the Windows host: GPU access from k3d containers on Docker Desktop is not
   available for this AMD card, so the cluster calls the host's endpoint
   (`host.k3d.internal`). Revisit only if `inference` moves to a Linux host.
-- **Done when:** a scheduled run writes a dataset and the next night's run is diffed against it.
+- Prerequisite, offline: `datagen diff` verifies two dataset directories and reports the
+  added, removed and changed accepted records and the manifest members that differ, as JSON.
+  Its tests use synthetic datasets only.
+- The nightly steps, their dry run and the evidence that closes this phase are designed in
+  [docs/nightly.md](docs/nightly.md). The local `datagen nightly` wrapper picks the latest
+  earlier manifest-present night, checks compatibility before generation and verifies retries
+  without replacing reports. It refuses recipes that ask for redaction and earlier nights that
+  were redacted, since nothing here redacts yet. Its synthetic dry run is in the CLI tests. Still
+  to do: the owner's decisions listed there and the scheduled job.
+- **Done when:** a scheduled run writes a dataset and the next night's run is diffed against it. Tests, a dry run and runs started by hand do not count.
 
 ## Left out on purpose
 

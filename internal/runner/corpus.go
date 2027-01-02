@@ -103,9 +103,19 @@ func BuildCorpus(ctx context.Context, opt CorpusOptions) (CorpusSummary, error) 
 		return sum, fmt.Errorf("the corpus would not load: %w", err)
 	}
 	if err := publishOnce(ctx, outRoot, name, out.Bytes()); err != nil {
+		var cleanup *publishedCleanupError
+		if errors.As(err, &cleanup) {
+			err = fmt.Errorf("the corpus is written, but its temporary file is left: %w", cleanup.err)
+		}
 		return sum, fmt.Errorf("output %s: %w", opt.Out, err)
 	}
 	return sum, nil
+}
+
+// outputFolder is the folder of the path as it is written: filepath.Dir would take link/.. away before the link is followed.
+func outputFolder(out string) string {
+	dir, _ := filepath.Split(out)
+	return dir + "."
 }
 
 // openOutput opens the folder the output goes into, which must exist, and refuses an output that is there already.
@@ -114,7 +124,7 @@ func openOutput(out string) (*os.Root, string, error) {
 	if name == "." || name == ".." || strings.HasSuffix(out, string(filepath.Separator)) || strings.HasSuffix(out, "/") {
 		return nil, "", fmt.Errorf("output %s must name a file", out)
 	}
-	root, err := os.OpenRoot(filepath.Dir(out))
+	root, err := os.OpenRoot(outputFolder(out))
 	if err != nil {
 		return nil, "", fmt.Errorf("output folder: %w", err)
 	}
@@ -222,7 +232,15 @@ func readMarkdown(root *os.Root, file string) (string, error) {
 	return strings.ReplaceAll(string(data), "\r\n", "\n"), nil
 }
 
-// publishOnce writes data under a temporary name and links it to name, which must still be free; the temporary is always removed.
+// publishedCleanupError means the final name is already committed.
+type publishedCleanupError struct{ err error }
+
+func (e *publishedCleanupError) Error() string {
+	return fmt.Sprintf("the output is written, but temporary file cleanup failed: %v", e.err)
+}
+func (e *publishedCleanupError) Unwrap() error { return e.err }
+
+// publishOnce writes data under a temporary name and links it to name, which must still be free; temporary cleanup follows publication.
 func publishOnce(ctx context.Context, root *os.Root, name string, data []byte) (err error) {
 	tmp := rootfile.TempName()
 	// Exclusive: nothing planted at the name is written through.
@@ -238,7 +256,7 @@ func publishOnce(ctx context.Context, root *os.Root, name string, data []byte) (
 	}
 	defer func() {
 		if removeErr := rootfile.RemoveOwn(root, tmp, pin); removeErr != nil && err == nil {
-			err = fmt.Errorf("the corpus is written, but its temporary file is left: %w", removeErr)
+			err = &publishedCleanupError{err: removeErr}
 		}
 		pin.Close()
 	}()
